@@ -1,4 +1,6 @@
 const Studio = require('../models/Studio');
+const {escape, replace} = require('./emailRenderer');
+const {url: safeUrl} = require('./studioValidation');
 
 /**
  * Server-side email renderer — faithful port of the hostel reference
@@ -133,6 +135,12 @@ function resolveImageUrl(ref, assetBase, fallback = '') {
     }
     return ref;
   }
+  // /uploads/* is served from the domain root, but brand.site_url carries the
+  // organizer path (e.g. https://host/o/slug) — prefixing it returns the SPA
+  // HTML instead of the image in mail clients, so rebase uploads to the origin.
+  if (assetBase && ref.startsWith('/uploads/')) {
+    try { return new URL(assetBase).origin + ref; } catch { /* fall through */ }
+  }
   return assetBase ? `${assetBase}${ref}` : ref;
 }
 
@@ -145,18 +153,18 @@ function buildPrivacyHtml(template, cmsSlugs, baseUrl) {
   const links = [];
   if (Number(template.privacy)) {
     const slug = cmsSlugs['privacy policy'] || 'privacy-policy';
-    links.push(`<a href="${cmsUrl(slug)}" style="display:inline-block">Privacy Policy</a>`);
+    links.push(`<a href="${escape(cmsUrl(slug))}" style="display:inline-block">Privacy Policy</a>`);
   }
   if (Number(template.refund)) {
     const slug = cmsSlugs['refund policy'] || 'refund-policy';
-    links.push(`<a href="${cmsUrl(slug)}" style="display:inline-block"><span></span>Refund Policy</a>`);
+    links.push(`<a href="${escape(cmsUrl(slug))}" style="display:inline-block"><span></span>Refund Policy</a>`);
   }
   if (Number(template.cancelation)) {
     const slug = cmsSlugs['cancellation policy'] || 'cancellation-policy';
-    links.push(`<a href="${cmsUrl(slug)}" style="display:inline-block"><span></span>Cancellation Policy</a>`);
+    links.push(`<a href="${escape(cmsUrl(slug))}" style="display:inline-block"><span></span>Cancellation Policy</a>`);
   }
   if (Number(template.contact)) {
-    links.push(`<a href="${contactUrl}" style="display:inline-block"><span></span>Contact Us</a>`);
+    links.push(`<a href="${escape(contactUrl)}" style="display:inline-block"><span></span>Contact Us</a>`);
   }
 
   return links.length ? `<span class="privacy">${links.join('')}</span>` : '';
@@ -180,7 +188,7 @@ function buildSocialHtml(template, socialMap) {
     if (Number(template[platform])) {
       const link = socialMap[platform] || '#';
       const icon = socialIconMap[platform];
-      icons.push(`<a href="${link}" target="_blank" style="margin:0 5px;text-decoration:none"><img src="${icon}" alt="${platform}" /></a>`);
+      icons.push(`<a href="${escape(link)}" target="_blank" style="margin:0 5px;text-decoration:none"><img src="${icon}" alt="${platform}" /></a>`);
     }
   }
 
@@ -191,8 +199,10 @@ function buildSocialHtml(template, socialMap) {
 
 function buildButtonHtml(template) {
   if (!template.button_url || !template.button_name) return '';
+  // Inline styles: Gmail/Outlook strip <style> classes and don't support
+  // var(--base), which left buttons as invisible white-on-white text.
   return `<span class="d-block text-center" style="margin-top:16px">
-    <a href="${template.button_url || '#'}" class="cmn-btn">${template.button_name || 'Submit'}</a>
+    <a href="${escape(template.button_url)}" class="cmn-btn" style="background:#ffa726;background-color:#ffa726;color:#ffffff;padding:10px 24px;display:inline-block;text-decoration:none;border-radius:4px;font-size:14px;font-weight:600;letter-spacing:0.3px;">${template.button_name}</a>
   </span>`;
 }
 
@@ -237,10 +247,10 @@ function formatTemplate1(ctx) {
     <tbody>
       <tr>
         <td class="main-table-td">
-          <img class="mail-img-1" id="logoViewer" src="${logoUrl}" alt="logo" onerror="this.style.display='none'">
+          <img class="mail-img-1" id="logoViewer" src="${logoUrl}" alt="logo" style="width:140px;height:60px;object-fit:contain;display:block;margin:0 auto 10px" onerror="this.style.display='none'">
           <h2 id="mail-title" class="mt-2">${title}</h2>
           <div class="mb-1" id="mail-body">${body}</div>
-          ${bannerUrl ? `<img class="mb-2 mail-img-3" id="bannerViewer" src="${bannerUrl}" alt="banner" onerror="this.style.display='none'">` : ''}
+          ${bannerUrl ? `<img class="mb-2 mail-img-3" id="bannerViewer" src="${bannerUrl}" alt="banner" style="width:100%;height:172px;object-fit:cover;display:block;margin:0 0 12px" onerror="this.style.display='none'">` : ''}
           ${btnHtml}${thanksBlock(footerText, companyName)}
         </td>
       </tr>
@@ -427,15 +437,17 @@ function formatTemplate7(ctx) {
 
 function formatTemplate8(ctx) {
   const { logoUrl, bannerUrl, btnHtml, footerSection, title, body, footerText, companyName } = ctx;
+  // Banner renders as an edge-to-edge hero row at the top (old design_templates
+  // format 8 put banner first too); the content cell then carries the padding.
   return `${pageHead(title)}<body style="background-color:#e9ecef;padding:15px">
-  <table class="main-table">
+  <table class="main-table" ${bannerUrl ? 'style="padding:0"' : ''}>
     <tbody>
+      ${bannerUrl ? `<tr><td style="padding:0;font-size:0;line-height:0"><img id="bannerViewer" src="${bannerUrl}" alt="banner" style="width:100%;height:auto;display:block" onerror="this.style.display='none'"></td></tr>` : ''}
       <tr>
-        <td class="main-table-td">
-          <img class="mail-img-1" id="logoViewer" src="${logoUrl}" alt="logo" onerror="this.style.display='none'">
+        <td class="main-table-td" ${bannerUrl ? 'style="padding:40px"' : ''}>
+          <img class="mail-img-1" id="logoViewer" src="${logoUrl}" alt="logo" style="width:140px;height:60px;object-fit:contain;display:block;margin:0 auto 10px" onerror="this.style.display='none'">
           <h2 id="mail-title" class="mt-2">${title}</h2>
           <div class="mb-1" id="mail-body">${body}</div>
-          ${bannerUrl ? `<img class="mb-2 mail-img-3" id="bannerViewer" src="${bannerUrl}" alt="banner" onerror="this.style.display='none'">` : ''}
           ${btnHtml}${thanksBlock(footerText, companyName)}
         </td>
       </tr>
@@ -554,16 +566,11 @@ function formatTemplate11(ctx) {
 async function generateTemplateHTML(template, replacements = {}) {
   const brand = await Studio.getSetting('brand');
   const assetBase = (brand && brand.site_url ? brand.site_url : '').replace(/\/$/, '');
-  const companyName = (brand && brand.company_name) || 'TicketFlow';
+  const companyName = escape((brand && brand.company_name) || 'TicketFlow');
 
-  // Process fields with {{variable}} replacements
-  const replaceVars = (text) => {
-    let out = text || '';
-    for (const [key, value] of Object.entries(replacements)) {
-      out = out.replace(new RegExp(`\\{\\{${key}\\}\\}`, 'g'), value || '');
-    }
-    return out;
-  };
+  // Template markup is authored by the organizer; customer values are text.
+  // A single callback pass also keeps $& and nested {{placeholders}} literal.
+  const replaceVars = text => replace(text, replacements);
 
   const title = replaceVars(template.title) || 'Notification';
   const body = replaceVars(template.body);
@@ -572,7 +579,8 @@ async function generateTemplateHTML(template, replacements = {}) {
     "Please contact us for any queries, we're always happy to help.";
   let copyrightText = replaceVars(template.copyright_text) ||
     `Copyright ${new Date().getFullYear()} ${companyName}. All rights reserved.`;
-  const buttonUrl = replaceVars(template.button_url);
+  let buttonUrl = replace(template.button_url, replacements, false);
+  try { buttonUrl = safeUrl(buttonUrl); } catch { buttonUrl = ''; }
 
   // Real URLs from the database
   const [dbSocials, pages] = await Promise.all([
@@ -590,20 +598,24 @@ async function generateTemplateHTML(template, replacements = {}) {
     cmsSlugs[String(p.title).toLowerCase().trim()] = p.slug;
   }
 
-  const tpl = { ...template, button_url: buttonUrl };
+  const tpl = { ...template, button_url: buttonUrl, button_name: replaceVars(template.button_name) };
+  const imageUrl = ref => {
+    const resolved = resolveImageUrl(ref, assetBase);
+    return resolved ? escape(safeUrl(resolved, {image:true})) : '';
+  };
   const ctx = {
-    logoUrl: resolveImageUrl(tpl.logo, assetBase),
-    iconUrl: resolveImageUrl(tpl.icon, assetBase),
-    bannerUrl: resolveImageUrl(tpl.banner_image, assetBase),
+    logoUrl: imageUrl(tpl.logo),
+    iconUrl: imageUrl(tpl.icon),
+    bannerUrl: imageUrl(tpl.banner_image),
     btnHtml: buildButtonHtml(tpl),
     footerSection: buildFooterSection(tpl, socialMap, cmsSlugs, assetBase, copyrightText),
     title, body, body2, footerText, companyName,
-    code: replacements['code'] || replacements['otp'] || '',
-    transactionId: replacements['transaction_id'] || '',
-    time: replacements['time'] || '',
-    amount: replacements['amount'] || '',
-    email: replacements['email'] || '',
-    password: replacements['password'] || '',
+    code: escape(replacements['code'] || replacements['otp'] || ''),
+    transactionId: escape(replacements['transaction_id']),
+    time: escape(replacements['time']),
+    amount: escape(replacements['amount']),
+    email: escape(replacements['email']),
+    password: escape(replacements['password']),
   };
 
   const formatNum = parseInt(tpl.email_template) || 5;

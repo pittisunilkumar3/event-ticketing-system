@@ -1,4 +1,5 @@
 const Ticket = require('../models/Ticket');
+const scanner = require('../services/scanner');
 const { asyncHandler } = require('../middleware/errorHandler');
 
 /** GET /api/admin/tickets/:code — validate/lookup a ticket */
@@ -10,35 +11,13 @@ const lookup = asyncHandler(async (req, res) => {
   res.json({ success: true, data: { ticket } });
 });
 
-/** POST /api/admin/tickets/checkin — check in by ticket code */
+/** POST /api/admin/tickets/checkin — admit a ticket to the selected event through the scanner core */
 const checkIn = asyncHandler(async (req, res) => {
-  const { ticket_code } = req.body;
-  if (typeof ticket_code !== 'string' || !ticket_code.trim() || ticket_code.length > 100) {
-    return res.status(400).json({ success: false, message: 'Enter a valid ticket code.' });
-  }
-
-  const ticket = await Ticket.findByCode(ticket_code.trim().toUpperCase());
-  if (!ticket) {
-    return res.status(404).json({ success: false, message: 'Ticket not found. Invalid code.' });
-  }
-  if (ticket.status === 'cancelled' || ticket.order_status === 'cancelled' || ticket.order_status === 'refunded') {
-    return res.status(409).json({ success: false, message: '❌ Ticket has been cancelled or refunded.' });
-  }
-  if (ticket.order_status !== 'paid') return res.status(409).json({success:false,message:'This booking has not been paid.'});
-  if (ticket.status === 'checked_in') {
-    return res.status(409).json({
-      success: false,
-      message: `⚠️ Already checked in at ${ticket.checked_in_at}.`,
-      data: { ticket },
-    });
-  }
-
-  const done = await Ticket.checkIn(ticket.ticket_code);
-  if (!done) {
-    return res.status(409).json({ success: false, message: 'Could not check in this ticket.' });
-  }
-  const updated = await Ticket.findByCode(ticket.ticket_code);
-  res.json({ success: true, message: '✅ Ticket checked in!', data: { ticket: updated } });
+  const { ticket_code, event_id } = req.body || {};
+  const result = await scanner.checkIn({ ticket_code, event_id });
+  const ticket = result.ticket ? await Ticket.findByCode(result.ticket.ticket_code) : null;
+  const status = result.valid ? 200 : result.reason === 'not_found' ? 404 : 409;
+  res.status(status).json({ success: result.valid, message: result.message, data: { reason: result.reason, ticket } });
 });
 
 module.exports = { lookup, checkIn };

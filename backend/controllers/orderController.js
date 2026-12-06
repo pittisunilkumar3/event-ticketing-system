@@ -47,7 +47,7 @@ const createPublicOrder = asyncHandler(async (req, res) => {
   res.status(201).json({
     success: true,
     message: result.paid ? 'Booking confirmed!' : 'Complete payment to confirm your booking.',
-    data: result,
+    data: require('../services/publicData').checkout(result),
   });
 });
 

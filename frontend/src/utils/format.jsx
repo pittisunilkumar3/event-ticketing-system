@@ -96,3 +96,23 @@ export function StatusBadge({ status, dark = false }) {
 export function payoutLabel(row) {
  return ({ready:'Transfer scheduled',submitting:'Sending to bank',unknown:'Awaiting bank confirmation',queued:'Queued at bank',pending:'Awaiting RazorpayX approval',processing:'Bank processing',processed:'Paid',failed:'Transfer failed · funds released',reversed:'Returned · wallet restored',cancelled:'Transfer cancelled · funds released',rejected:'Bank rejected · funds released'})[row.payout_status] || ({pending:'Awaiting superadmin approval',approved:'Approved · transfer not started',paid:'Paid',cancelled:'Cancelled',rejected:'Rejected'})[row.status] || row.status;
 }
+
+/** Booking and transaction timestamps are stored in UTC; present them in IST. */
+function utcDate(value) {
+  if (!value) return null;
+  let s = String(value).replace(' ', 'T');
+  if (!/(Z|[+-]\d{2}:?\d{2})$/i.test(s)) s += 'Z';
+  const d = new Date(s);
+  return Number.isNaN(d.getTime()) ? null : d;
+}
+export function formatBookingDateTime(datetime) {
+  const d = utcDate(datetime);
+  if (!d) return '';
+  const date = d.toLocaleDateString('en-US', { timeZone: 'Asia/Kolkata', weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' });
+  const time = d.toLocaleTimeString('en-US', { timeZone: 'Asia/Kolkata', hour: 'numeric', minute: '2-digit' });
+  return `${date} · ${time} IST`;
+}
+export function formatBookingDate(datetime) {
+  const d = utcDate(datetime);
+  return d ? d.toLocaleDateString('en-US', { timeZone: 'Asia/Kolkata', month: 'short', day: 'numeric', year: 'numeric' }) : '';
+}

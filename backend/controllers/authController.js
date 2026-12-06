@@ -1,14 +1,10 @@
 const bcrypt = require('bcryptjs');
-const jwt = require('jsonwebtoken');
+const tokens = require('../services/authTokens');
 const Admin = require('../models/Admin');
 const { asyncHandler } = require('../middleware/errorHandler');
 
 function signToken(admin) {
-  return jwt.sign(
-    { id: admin.id, name: admin.name, email: admin.email, role: admin.role, organization_id: require('../config/db').current()?.id },
-    process.env.JWT_SECRET,
-    { expiresIn: process.env.JWT_EXPIRES_IN || '1d' }
-  );
+  return tokens.organizer(admin, require('../config/db').current().id);
 }
 
 /** Main sign-in finds verified accounts; branded sites remain tenant-scoped. */
@@ -36,7 +32,8 @@ const login = asyncHandler(async (req, res) => {
   const workspace=org=>({id:org.id,name:org.name,slug:org.slug,is_legacy:Boolean(org.is_legacy),path:org.is_legacy?'/admin':`/o/${org.slug}/admin`});
   if(matches.length>1) return res.json({success:true,data:{workspaces:matches.map(({org})=>workspace(org))}});
   const {org,admin}=matches[0];
-  const {password_hash,...safeAdmin}=admin;
+  const {id,name,email:adminEmail,role,created_at,updated_at}=admin;
+  const safeAdmin={id,name,email:adminEmail,role,created_at,updated_at};
   const token=db.run(org,()=>signToken(admin));
   res.json({success:true,message:'Login successful',data:{token,admin:safeAdmin,workspace:workspace(org)}});
 });
@@ -71,25 +68,28 @@ const updateProfile = asyncHandler(async (req, res) => {
 
 /** PATCH /api/auth/password */
 const changePassword = asyncHandler(async (req, res) => {
-  const { current_password, new_password } = req.body;
-  if (!current_password || !new_password) {
-    return res.status(400).json({ success: false, message: 'Current and new password are required.' });
+  const { current_password, new_password } = req.body || {};
+  if (typeof current_password !== 'string' || !current_password || Buffer.byteLength(current_password) > 72) {
+    return res.status(400).json({ success: false, message: 'Enter your current password.' });
   }
-  if (new_password.length < 6) {
-    return res.status(400).json({ success: false, message: 'New password must be at least 6 characters.' });
+  if (typeof new_password !== 'string' || new_password.length < 12 || Buffer.byteLength(new_password) > 72) {
+    return res.status(400).json({ success: false, message: 'Use a password of at least 12 characters and at most 72 bytes.' });
+  }
+  if (new_password === current_password) {
+    return res.status(400).json({ success: false, message: 'Choose a different password from your current one.' });
   }
 
-  const identity = await Admin.findById(req.admin.id);
-  if (!identity) return res.status(404).json({ success: false, message: 'Admin not found.' });
-  const admin = await Admin.findByEmail(identity.email);
+  const admin = await Admin.findForAuthentication(req.admin.id);
+  if (!admin) return res.status(404).json({ success: false, message: 'Admin not found.' });
   const isMatch = await bcrypt.compare(current_password, admin.password_hash);
   if (!isMatch) {
     return res.status(401).json({ success: false, message: 'Current password is incorrect.' });
   }
 
-  const hash = await bcrypt.hash(new_password, 10);
-  await Admin.updatePassword(admin.id, hash);
-  res.json({ success: true, message: 'Password changed successfully' });
+  const hash = await bcrypt.hash(new_password, 12);
+  await Admin.updatePassword(admin.id, hash, admin.password_hash);
+  const token = signToken({...admin,password_hash:hash});
+  res.json({ success: true, message: 'Password changed successfully. Other sessions have been revoked.', data: {token} });
 });
 
 module.exports = { login, me, updateProfile, changePassword };

@@ -5,6 +5,7 @@ const defaults = require('../services/studioDefaults');
 const v = require('../services/studioValidation');
 const { renderEmail, sampleData } = require('../services/emailRenderer');
 const mailer = require('../services/mailer');
+const mailDelivery = require('../services/mailDelivery');
 const attachments=require('../services/emailAttachments');
 async function checkedConfig(kind,input){const config=v.template(kind,input);if(kind==='email')await attachments.list(config);return config;}
 const { verifyToken, requireSuperAdmin } = require('../middleware/auth');
@@ -58,7 +59,14 @@ router.get('/email-fields/:ticketTypeId',wrap(async(req,res)=>{
  ok(res,{ticketType:{id:type.id,name:type.name,event_title:type.event_title},fields:fields.map(f=>({key:'field_'+f.id,label:f.label,type:f.type}))});
 }));
 async function emailPreviewData(req,brand){
- const personal=req.body.ticket_type_id?await require('../services/ticketEmails').preview(req.body.ticket_type_id):{...require('../services/ticketEmails').values({attendee_name:'Alex Morgan',attendee_email:'alex@example.test',attendee_phone:'+91 9876543210',type_name:'Sample pass',ticket_code:'TCK-PREVIEW-NOT-VALID'}),...await require('../services/ticketEmails').qr('TCK-PREVIEW-NOT-VALID',true)};
+ // Use the selected pass; otherwise the pass this template is assigned to, so the
+ // test PDF carries that pass's ticket design. No assignment -> default design.
+ let typeId=req.body.ticket_type_id;
+ if(!typeId&&req.body.template_id){
+  const [[assigned]]=await db.query('SELECT id FROM ticket_types WHERE email_template_id=? AND archived_at IS NULL ORDER BY id LIMIT 1',[req.body.template_id]);
+  if(assigned)typeId=assigned.id;
+ }
+ const personal=typeId?await require('../services/ticketEmails').preview(typeId):{...require('../services/ticketEmails').values({attendee_name:'Alex Morgan',attendee_email:'alex@example.test',attendee_phone:'+91 9876543210',type_name:'Sample pass',ticket_code:'TCK-PREVIEW-NOT-VALID'}),...await require('../services/ticketEmails').qr('TCK-PREVIEW-NOT-VALID',true)};
  return {...sampleData,booking_url:brand.site_url.replace(/\/$/,'')+'/confirmation/TKT-PREVIEW',...personal};
 }
 router.post('/email-attachment',require('multer')({storage:require('multer').memoryStorage(),limits:{fileSize:5*1024*1024,files:1}}).single('file'),wrap(async(req,res)=>{
@@ -145,14 +153,14 @@ router.put('/pages/:slug',wrap(async(req,res)=> {
   ok(res,{page:(await Studio.pages()).find(p=>p.slug===req.params.slug)},published ? 'Page published' : 'Draft saved');
 }));
 router.get('/mail-log',wrap(async(req,res)=> {
-  const [logs]=await db.query('SELECT m.id,m.order_id,m.event_key,m.ticket_id,m.status,m.attempts,m.error_message,m.message_id,m.created_at,m.updated_at,m.recipient_key,m.recipient_name,o.booking_ref,COALESCE(m.recipient_email,o.email) email FROM mail_outbox m JOIN orders o ON o.id=m.order_id ORDER BY m.id DESC LIMIT 100');
+  const [logs]=await db.query('SELECT m.id,m.order_id,m.event_key,m.ticket_id,m.status,m.attempts,m.error_message,m.message_id,m.created_at,m.updated_at,m.recipient_key,m.recipient_name,m.next_attempt_at,m.delivery_class,m.delivery_reason,o.booking_ref,COALESCE(m.recipient_email,o.email) email FROM mail_outbox m JOIN orders o ON o.id=m.order_id ORDER BY m.id DESC LIMIT 100');
   ok(res,{logs});
 }));
 router.post('/mail-log/:id/retry',wrap(async(req,res)=> {
   const smtp=await Studio.getSetting('smtp');
   if (!smtp.enabled) v.fail('Enable email delivery in SMTP settings first.');
-  const [r]=await db.query("UPDATE mail_outbox SET status='pending',error_message=NULL WHERE id=? AND status IN ('failed','skipped')",[req.params.id]);
-  if (!r.affectedRows) v.fail('Only failed or skipped messages can be retried.',409);
+  // Failed/skipped jobs restart with a fresh attempt budget; a job waiting out its backoff becomes due now. Sent and in-flight jobs are untouched.
+  if (!await mailDelivery.retryNow(req.params.id)) v.fail('Only failed, skipped or waiting messages can be retried.',409);
   ok(res,{},'Message queued for retry');
 }));
 module.exports=router;

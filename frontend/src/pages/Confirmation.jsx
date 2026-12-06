@@ -7,6 +7,7 @@ import Icon from '../components/Icon';
 import '../admin/studio/studio.css';
 import api from '../api/client';
 import { formatCurrency, formatDateTime } from '../utils/format';
+import {bookingAccess, forgetBookingAccess} from './bookingAccess';
 
 const bookingStates = {
   paid: { label: 'Confirmed', title: 'Your booking, all in one place.', description: 'Keep your reference handy and have your tickets ready when you arrive.', icon: 'check' },
@@ -26,15 +27,25 @@ export default function Confirmation() {
     setLoading(true);
     setError('');
     setBooking(null);
-    api.get(`/bookings/${encodeURIComponent(ref)}`, { signal: controller.signal })
+    const token = bookingAccess(ref);
+    if (!token) {
+      setError('For your privacy, a booking reference alone cannot open tickets. Request a secure link using your booking email.');
+      setLoading(false);
+      return () => controller.abort();
+    }
+    api.get(`/bookings/${encodeURIComponent(ref)}`, { signal: controller.signal, headers: {'x-booking-access': token} })
       .then(({ data }) => { if (!controller.signal.aborted) setBooking(data.data); })
-      .catch(err => { if (!controller.signal.aborted) setError(err.response?.status === 404 ? 'Check the reference on your confirmation and try again.' : 'We couldn’t load your booking right now. Please try again.'); })
+      .catch(err => {
+        if (controller.signal.aborted) return;
+        if (err.response?.status === 401) forgetBookingAccess(ref);
+        setError(err.response?.status === 401 ? 'This private link is invalid or expired. Request a new secure link using your booking email.' : 'We couldn’t load your booking. Request a new link or contact the organizer.');
+      })
       .finally(() => { if (!controller.signal.aborted) setLoading(false); });
     return () => controller.abort();
   }, [ref]);
 
   if (loading) return <CustomerState loading eyebrow="YOUR BOOKING" title="Getting your tickets ready…" description="We’re checking the latest details for your booking."/>;
-  if (error || !booking) return <CustomerState eyebrow="YOUR BOOKING" title="We couldn’t open this booking." description={error} to="/my-bookings" action="Find my booking" icon="search"/>;
+  if (error || !booking) return <CustomerState eyebrow="YOUR BOOKING" title="Secure booking access" description={error} to={'/my-bookings?ref='+encodeURIComponent(ref)} action="Request a secure link" icon="search"/>;
   return <BookingReceipt booking={booking} justBooked={Boolean(state?.fresh)}/>;
 }
 
@@ -57,7 +68,7 @@ export function BookingReceipt({ booking, justBooked = false }) {
           <div className="confirmation-reference"><div><span>BOOKING REFERENCE</span><code>{order.booking_ref}</code></div><span className={`confirmation-status status-${order.status}`}>{status.label}</span></div>
           <div className="confirmation-event"><h2>{order.event_title}</h2>{order.event_start && <p><Icon name="calendar" size={16}/>{formatDateTime(order.event_start)}</p>}{order.event_schedule && <p style={{whiteSpace:'pre-line'}}>{order.event_schedule}</p>}{(order.venue || order.city) && <p><Icon name="pin" size={16}/>{[order.venue, order.city].filter(Boolean).join(', ')}</p>}</div>
           <TaxBreakdown value={order.tax_snapshot} currency={order.currency}/>
-          <div className="confirmation-totals">{order.coupon_code&&<><div><span>Subtotal</span><strong>{formatCurrency(order.subtotal_amount,order.currency)}</strong></div><div><span>Discount · {order.coupon_code}</span><strong>−{formatCurrency(order.discount_amount,order.currency)}</strong></div></>}<div><span>Tickets</span><strong>{tickets.length}</strong></div><div><span>Booking total</span><strong>{formatCurrency(order.total_amount,order.currency)}</strong></div></div>
+          <div className="confirmation-totals">{Number(order.discount_amount)>0&&<><div><span>Subtotal</span><strong>{formatCurrency(order.subtotal_amount,order.currency)}</strong></div><div><span>{order.coupon_code?'Discount · '+order.coupon_code:'Udyam discount'}</span><strong>−{formatCurrency(order.discount_amount,order.currency)}</strong></div></>}<div><span>Tickets</span><strong>{tickets.length}</strong></div><div><span>Booking total</span><strong>{formatCurrency(order.total_amount,order.currency)}</strong></div></div>
         </section>
         <div className="confirmation-ticket-heading no-print"><div><h2>{voided ? 'Cancelled tickets' : 'Your tickets'}</h2><p>{ready ? 'Save a copy or print your tickets before you go.' : 'Ticket validity follows the status of your booking.'}</p></div>{tickets.length > 0 && <button className="customer-button customer-button-secondary" onClick={() => window.print()}><Icon name="printer" size={17}/>Print / Save PDF</button>}</div>
         <div className="print-tickets confirmation-tickets" style={{ '--page-bg': '#f9faf5' }}>

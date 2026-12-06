@@ -51,6 +51,7 @@ function eventFields(input, previous = {}) {
     );
   }
   out.organizer_email = emailAddress(data.organizer_email || '');
+  out.admin_notify_email = data.admin_notify_email ? emailAddress(String(data.admin_notify_email)) : null;
   out.start_datetime = date(data.start_datetime, 'Start date', true);
   out.end_datetime = date(data.end_datetime, 'End date');
   if (out.end_datetime && out.end_datetime <= out.start_datetime)
@@ -61,6 +62,9 @@ function eventFields(input, previous = {}) {
   out.status = data.status || 'draft';
   if (!['draft', 'published', 'cancelled'].includes(out.status))
     fail('Choose a valid event status.');
+  out.visibility = data.visibility ?? 'listed';
+  if (!['listed', 'unlisted'].includes(out.visibility))
+    fail('Choose a valid event listing.');
   out.banner_image = url(data.banner_image || '', { image: true }) || null;
   if (out.banner_image?.length > 255)
     fail('Banner URL is too long. Please upload the image.');

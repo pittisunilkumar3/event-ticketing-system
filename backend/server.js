@@ -3,6 +3,7 @@ const path = require('path');
 require('dotenv').config();
 const app = express();
 app.disable('x-powered-by');
+app.use('/api', (_req, res, next) => { res.set('Cache-Control', 'no-store'); next(); });
 if (process.env.TRUST_PROXY === 'loopback') app.set('trust proxy', 'loopback');
 const { errorHandler, notFound } = require('./middleware/errorHandler');
 const {resolveTenant,rateLimit}=require('./saas/tenancy');
@@ -28,6 +29,7 @@ tenant.use('/admin/events', require('./routes/eventRoutes'));
 tenant.use('/admin/ticket-types', require('./routes/ticketTypeRoutes'));
 tenant.use('/admin/wallet', require('./routes/walletRoutes'));
 tenant.use('/admin/coupons', require('./routes/couponRoutes'));
+tenant.use('/admin/bulk-emails', require('./routes/bulkEmailRoutes'));
 tenant.use('/admin/taxes', require('./routes/taxRoutes'));
 tenant.use('/admin/orders', require('./routes/orderRoutes'));
 tenant.use('/admin/tickets', require('./routes/ticketRoutes'));
@@ -44,11 +46,21 @@ app.use(notFound);
 app.use(errorHandler);
 const PORT=process.env.PORT || 5001;
 if (require.main === module) {
-  if (process.env.DISABLE_BACKGROUND_WORKERS !== 'true') {
-    require('./services/mailer').startWorker();
-    require('./services/bookingPayments').startWorker();
-    require('./services/bankPayouts').startWorker();
+  const mailer = require('./services/mailer');
+  const stops = [mailer.startWorker(), require('./services/bookingPayments').startWorker(), require('./services/bankPayouts').startWorker()];
+  const server = app.listen(PORT,process.env.HOST || '127.0.0.1',()=>console.log(`TicketFlow API running on port ${PORT}`));
+  let stopping = false;
+  async function shutdown() {
+    if (stopping) return;
+    stopping = true;
+    const drained = new Promise((resolve,reject)=>server.close(error=>error?reject(error):resolve()));
+    require('./services/eventUpdates').closeStreams();
+    await Promise.all([drained,...stops.map(stop=>stop())]);
+    mailer.resetPools();
+    await require('./config/db').end();
   }
-  app.listen(PORT,process.env.HOST || '127.0.0.1',()=>console.log(`TicketFlow API running on port ${PORT}`));
+  const stop = () => { shutdown().catch(error=>{console.error('API shutdown failed:',error.code || 'SHUTDOWN_ERROR');process.exitCode=1;}); };
+  process.once('SIGTERM',stop);
+  process.once('SIGINT',stop);
 }
 module.exports=app;

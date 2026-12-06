@@ -146,6 +146,16 @@ export default function TicketDesigner({ data, onUpdate }) {
       config: newTicketConfig(data),
     });
   }
+  function cloneTemplate(e, t) {
+    e.stopPropagation();
+    if (saving || uploading) return;
+    select({
+      name: t.name + " (copy)",
+      kind: "ticket",
+      active: true,
+      config: structuredClone(t.config),
+    });
+  }
   async function save(e) {
     e.preventDefault();
     if (editingText || uploading) return;
@@ -280,31 +290,44 @@ export default function TicketDesigner({ data, onUpdate }) {
           {visible.slice(pageStart, pageStart + pageSize).map((t) => {
             const layout = layouts.find((l) => l.id === t.config.layout);
             return (
-              <button
-                type="button"
+              <div
                 className={
                   "ticket-collection-card " +
                   (selected.id === t.id ? "selected" : "")
                 }
-                aria-pressed={selected.id === t.id}
-                aria-label={"Customize " + t.name}
-                disabled={saving||uploading}
-                onClick={() => select(t)}
                 key={t.id}
               >
-                <TicketThumbnail
-                  design={t.config}
-                  category={layout?.category || "Horizontal"}
-                />
-                <div className="ticket-collection-caption">
-                  <strong>{t.name}</strong>
-                  <span>
-                    {layout?.category || "Custom"} ·{" "}
-                    {t.active ? "Active" : "Archived"}
-                  </span>
-                  <p>{layout?.description || "Your custom ticket design."}</p>
-                </div>
-              </button>
+                <button
+                  type="button"
+                  className="ticket-collection-open"
+                  aria-pressed={selected.id === t.id}
+                  aria-label={"Customize " + t.name}
+                  disabled={saving||uploading}
+                  onClick={() => select(t)}
+                >
+                  <TicketThumbnail
+                    design={t.config}
+                    category={layout?.category || "Horizontal"}
+                  />
+                  <div className="ticket-collection-caption">
+                    <strong>{t.name}</strong>
+                    <span>
+                      {layout?.category || "Custom"} ·{" "}
+                      {t.active ? "Active" : "Archived"}
+                    </span>
+                    <p>{layout?.description || "Your custom ticket design."}</p>
+                  </div>
+                </button>
+                <button
+                  type="button"
+                  className="ticket-collection-clone"
+                  aria-label={"Clone " + t.name}
+                  disabled={saving||uploading}
+                  onClick={(e) => cloneTemplate(e, t)}
+                >
+                  Clone
+                </button>
+              </div>
             );
           })}
         </div>

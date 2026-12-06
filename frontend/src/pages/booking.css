@@ -481,6 +481,18 @@
 .checkout-fineprint a {
   text-decoration: underline;
 }
+.checkout-booking-notice {
+  margin: 0 0 14px;
+  padding: 12px 14px;
+  border: 1px solid #e6cf98;
+  background: #fff8e6;
+  color: #7a5a12;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.7;
+  border-radius: 8px;
+  text-align: center;
+}
 .checkout-summary {
   position: sticky;
   top: 106px;

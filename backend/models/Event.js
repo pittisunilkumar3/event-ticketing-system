@@ -2,7 +2,7 @@ const db = require('../config/db');
 
 const Event = {
   async create(fields) {
-    const keys = ['title','slug','description','category','venue','city','banner_image','start_datetime','end_datetime','status','summary','address','organizer_name','organizer_email','age_policy','highlights','entry_instructions','schedule_text','page_theme'];
+    const keys = ['title','slug','description','category','venue','city','banner_image','start_datetime','end_datetime','status','visibility','summary','address','organizer_name','organizer_email','admin_notify_email','age_policy','highlights','entry_instructions','schedule_text','page_theme'];
     const conn=await db.getConnection();
     try {
       await conn.beginTransaction();
@@ -16,13 +16,17 @@ const Event = {
     } catch(e){await conn.rollback();throw e;} finally{conn.release();}
   },
 
-  async findAll({ status, category, city, search, limit = 50, offset = 0, archived = false } = {}) {
+  async findAll({ status, visibility, category, city, search, limit = 50, offset = 0, archived = false } = {}) {
     const where = [archived ? 'e.archived_at IS NOT NULL' : 'e.archived_at IS NULL'];
     const params = [];
 
     if (status) {
       where.push('e.status = ?');
       params.push(status);
+    }
+    if (visibility) {
+      where.push('e.visibility = ?');
+      params.push(visibility);
     }
     if (category) {
       where.push('e.category = ?');
@@ -91,7 +95,7 @@ const Event = {
   },
 
   async update(id, fields) {
-    const allowed = ['title', 'slug', 'description', 'category', 'venue', 'city', 'banner_image', 'start_datetime', 'end_datetime', 'status','summary','address','organizer_name','organizer_email','age_policy','highlights','entry_instructions','schedule_text','page_theme'];
+    const allowed = ['title', 'slug', 'description', 'category', 'venue', 'city', 'banner_image', 'start_datetime', 'end_datetime', 'status','visibility','summary','address','organizer_name','organizer_email','admin_notify_email','age_policy','highlights','entry_instructions','schedule_text','page_theme'];
     const sets = [];
     const params = [];
     for (const key of allowed) {
@@ -139,8 +143,8 @@ const Event = {
   },
 
   async distinctFilters() {
-    const [categories] = await db.query("SELECT DISTINCT category FROM events WHERE category IS NOT NULL AND status = 'published' AND archived_at IS NULL ORDER BY category");
-    const [cities] = await db.query("SELECT DISTINCT city FROM events WHERE city IS NOT NULL AND status = 'published' AND archived_at IS NULL ORDER BY city");
+    const [categories] = await db.query("SELECT DISTINCT category FROM events WHERE category IS NOT NULL AND status = 'published' AND visibility = 'listed' AND archived_at IS NULL ORDER BY category");
+    const [cities] = await db.query("SELECT DISTINCT city FROM events WHERE city IS NOT NULL AND status = 'published' AND visibility = 'listed' AND archived_at IS NULL ORDER BY city");
     return { categories: categories.map((r) => r.category), cities: cities.map((r) => r.city) };
   },
 };

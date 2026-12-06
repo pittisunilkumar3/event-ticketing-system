@@ -8,5 +8,6 @@ export const eventThemeId = value => themes.some(theme => theme.id === value) ? 
 export const refreshCheckoutTheme = (current, latest) => current ? {
   ...current,
   payment: latest.payment,
+  udyamDiscount: latest.udyamDiscount,
   event: {...current.event, page_theme:latest.event.page_theme},
 } : latest;

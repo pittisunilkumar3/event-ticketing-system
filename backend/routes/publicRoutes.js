@@ -1,5 +1,5 @@
 /**
- * Public (customer-facing) routes — no auth required.
+ * Customer-facing routes; booking details require a scoped access token.
  * Mounted at: /api
  */
 const router = require('express').Router();
@@ -10,9 +10,20 @@ const Ticket = require('../models/Ticket');
 const orderController = require('../controllers/orderController');
 const { asyncHandler } = require('../middleware/errorHandler');
 const Studio = require('../models/Studio');
-const { availability } = require('../services/eventValidation');
+const publicData = require('../services/publicData');
+const bookingAccess = require('../services/bookingAccess');
 const { socialLinks } = require('../services/studioValidation');
 router.use(['/site-settings','/social-links','/pages','/events'],(_req,res,next)=>{res.set('Cache-Control','no-store');next();});
+// POST /events/:id/udyam-certificate — pre-book certificate upload; returns a
+// short-lived reference the booking request sends instead of the file itself.
+const certificateUpload=require('multer')({storage:require('multer').memoryStorage(),limits:{fileSize:2*1024*1024,files:1,fields:4}}).single('certificate');
+router.post('/events/:id/udyam-certificate',require('../saas/tenancy').rateLimit(12,60000),(req,res,next)=>{certificateUpload(req,res,error=>{if(error){const tooBig=error.code==='LIMIT_FILE_SIZE';return res.status(tooBig?413:400).json({success:false,message:tooBig?'The Udyam certificate must be 2 MB or smaller.':(error.message||'Certificate upload failed.')});}next();});},asyncHandler(async(req,res)=>{
+  const policy=await require('../services/udyam').publicConfig(Number(req.params.id));
+  if(!policy.enabled||!policy.certificate_required)return res.status(400).json({success:false,message:'Certificates are not required for this event.'});
+  if(!req.file)return res.status(400).json({success:false,message:'Attach the certificate file to upload.'});
+  const info=await require('../config/db').run(req.organization,()=>require('../services/udyamUploads').save(req.organization.id,req.file));
+  res.status(201).json({success:true,data:{upload_id:info.id,name:info.name,size:info.size}});
+}));
 
 router.get('/site-settings', asyncHandler(async (req,res) => {
   const settings = require('../services/siteSettings').publicSiteSettings(req.organization.is_legacy ? await require('../saas/website').brand() : await Studio.getSetting('brand'));
@@ -39,9 +50,9 @@ router.get(
   asyncHandler(async (req, res) => {
     const { category, city, search } = req.query;
     if(req.organization.is_legacy) return res.json({success:true,data:await require('../services/publicEventCatalog').list({category,city,search})});
-    const events = await Event.findAll({ status: 'published', category, city, search, limit: 100 });
+    const events = await Event.findAll({ status: 'published', visibility: 'listed', category, city, search, limit: 100 });
     const filters = await Event.distinctFilters();
-    res.json({ success: true, data: { events, filters } });
+    res.json({ success: true, data: { events: events.map(publicData.card), filters } });
   })
 );
 
@@ -75,21 +86,23 @@ router.get(
     await require('../config/db').run(organization, async () => {
       const ticketTypes = await TicketType.findByEventId(event.id);
       const now = new Date();
-      const types = ticketTypes.filter(tt=>!tt.archived_at && Number(tt.is_active)===1).map((tt) => ({
-        ...tt,
-        available: Math.max(tt.quantity - tt.sold, 0),
-        sale_status: availability(event,tt,now),
-        is_on_sale: availability(event,tt,now)==='on_sale',
-      }));
+      const types = ticketTypes.filter(tt=>!tt.archived_at && Number(tt.is_active)===1).map(tt => publicData.ticket(tt, event, now));
+      const [taxRows] = await require('../config/db').query('SELECT price_mode,ticket_type_ids FROM event_tax_profiles WHERE event_id=? AND enabled=1 AND deleted_at IS NULL LIMIT 1',[event.id]);
+      const tax = taxRows.length ? { price_mode: taxRows[0].price_mode, ticket_type_ids: JSON.parse(taxRows[0].ticket_type_ids||'[]') } : null;
       const forms=require('../services/registrationForms'),ticketForms=await forms.forTickets(event.id);
+      if (event.banner_image && /\.webp$/.test(event.banner_image)) {
+        const small = event.banner_image.replace(/\.webp$/, '-760.webp');
+        try { require('fs').accessSync(require('path').join(__dirname, '..', 'uploads', decodeURIComponent(small.replace(/^\/uploads\//, '')))); event.banner_small = small; } catch (_) {}
+      }
       const checkout = organization.id !== req.organization.id
         ? {checkout_path:'/o/'+encodeURIComponent(organization.slug)+'/checkout/'+encodeURIComponent(event.slug)} : {};
-      res.json({ success: true, data: { event, ...checkout, udyamDiscount:await require('../services/udyam').publicConfig(event.id), ticketTypes: types.map(type=>({...require('../models/TicketType').withOffer({...type}),registrationForm:ticketForms.get(type.id)})), payment:require('../saas/paymentSettings').safe(await require('../saas/paymentSettings').get()), registrationForm:await forms.get(event.id) } });
+      res.json({ success: true, data: { event: publicData.event(event), ...checkout, udyamDiscount:await require('../services/udyam').publicConfig(event.id), ticketTypes: types.map(type=>({...type,registrationForm:ticketForms.get(type.id)})), payment:publicData.payment(require('../saas/paymentSettings').safe(await require('../saas/paymentSettings').get())), registrationForm:await forms.get(event.id), tax, couponsEnabled:await require('../services/coupons').enabled(event.id), bookingNoticeEnabled:await require('../services/siteSettings').bookingNoticeEnabled(event.id) } });
     });
   })
 );
 
 router.post('/checkout/quote',require('../saas/tenancy').rateLimit(60,60000),asyncHandler(async(req,res)=>{res.set('Cache-Control','no-store');res.json({success:true,data:await require('../services/pricing').preview(req.body)});}));
+
 
 router.post('/coupons/validate',require('../saas/tenancy').rateLimit(30,60000),asyncHandler(async(req,res)=>{res.set('Cache-Control','no-store');res.json({success:true,data:await require('../services/coupons').preview(req.body)});}));
 
@@ -97,20 +110,22 @@ router.post('/coupons/validate',require('../saas/tenancy').rateLimit(30,60000),a
 router.post('/orders', require('../saas/tenancy').rateLimit(20,60000), require('../middleware/registrationUpload'), orderController.createPublicOrder);
 
 
-router.post('/booking-payments/verify', require('../saas/tenancy').rateLimit(60,60000), asyncHandler(async(req,res)=>res.json({success:true,data:await require('../services/bookingPayments').verify(req.get('x-booking-token'),req.body)})));
-router.post('/booking-payments/status', require('../saas/tenancy').rateLimit(60,60000), asyncHandler(async(req,res)=>res.json({success:true,data:await require('../services/bookingPayments').resume(req.get('x-booking-token'))})));
+router.post('/booking-payments/verify', require('../saas/tenancy').rateLimit(60,60000), asyncHandler(async(req,res)=>res.json({success:true,data:publicData.checkout(await require('../services/bookingPayments').verify(req.get('x-booking-token'),req.body))})));
+router.post('/booking-payments/status', require('../saas/tenancy').rateLimit(60,60000), asyncHandler(async(req,res)=>res.json({success:true,data:publicData.checkout(await require('../services/bookingPayments').resume(req.get('x-booking-token')))})));
 
-// GET /api/bookings/:ref — "My Bookings" lookup by booking reference
-router.get(
-  '/bookings/:ref',
-  asyncHandler(async (req, res) => {
-    const order = await Order.findByRef(req.params.ref.toUpperCase());
-    if (!order) {
-      return res.status(404).json({ success: false, message: 'Booking not found. Check your reference.' });
-    }
-    const tickets = await Ticket.findByOrderId(order.id);
-    res.json({ success: true, data: { order, tickets } });
-  })
-);
+router.post('/bookings/:ref/access-link', require('../saas/tenancy').rateLimit(5,15*60000), asyncHandler(async (req, res) => {
+  await bookingAccess.sendAccessLink(req.params.ref.trim().toUpperCase(), req.body.email);
+  res.status(202).json({success:true,message:'If the reference and booking email match, a secure link has been sent. Check your inbox and spam folder.'});
+}));
+
+// A reference identifies a booking; it does not authorize access to it.
+router.get('/bookings/:ref', require('../saas/tenancy').rateLimit(60,60000), asyncHandler(async (req, res) => {
+  const reference = req.params.ref.trim().toUpperCase();
+  const claims = bookingAccess.authorize(req.get('x-booking-access'), reference);
+  const order = await Order.findByRef(reference);
+  if (!order || order.id !== claims.order_id) return res.status(404).json({success:false,message:'Booking not available.'});
+  const tickets = await Ticket.findByOrderId(order.id);
+  res.json({success:true,data:publicData.booking(order, tickets)});
+}));
 
 module.exports = router;

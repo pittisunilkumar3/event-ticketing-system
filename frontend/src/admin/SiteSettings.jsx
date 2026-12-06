@@ -123,6 +123,17 @@ export default function SiteSettings({client=api, platform=false, onNavigate}) {
                     onChange={(e) => update("description", e.target.value)}
                   />
                 </Field>
+                {!platform&&<Field
+                  label="Booking notice"
+                  hint="Shown beside ticket selection and above the payment button. Leave empty to hide."
+                >
+                  <textarea
+                    rows={2}
+                    maxLength={240}
+                    value={form.booking_notice||''}
+                    onChange={(e) => update("booking_notice", e.target.value)}
+                  />
+                </Field>}
                 <Field
                   label="Public website URL"
                   type="url"

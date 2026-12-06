@@ -22,6 +22,7 @@ function Studio(props) { return <Suspense fallback={<p className="p-8 text-slate
 
 const Taxes=lazy(()=>import('./Taxes'));
 const Coupons=lazy(()=>import('./Coupons'));
+const BulkEmails=lazy(()=>import('./BulkEmails'));
 const BookerEmails=lazy(()=>import('./studio/BookerEmails'));
 
 export default function AdminApp() {
@@ -44,6 +45,7 @@ export default function AdminApp() {
           <Route element={<OwnerAccess />}>
             <Route path="taxes" element={<Suspense fallback={<p>Loading taxes…</p>}><Taxes/></Suspense>}/>
             <Route path="coupons" element={<Suspense fallback={<p>Loading coupons…</p>}><Coupons/></Suspense>}/>
+            <Route path="bulk-emails" element={<Suspense fallback={<p>Loading bulk email…</p>}><BulkEmails/></Suspense>}/>
             <Route path="wallet" element={<Wallet/>}/>
             <Route path="team" element={<Team/>}/>
             <Route path="website" element={<OrganizerWebsite><SiteSettings/></OrganizerWebsite>}/>

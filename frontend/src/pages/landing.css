@@ -27,9 +27,14 @@
   display:flex;
   gap:10px;
   align-items:center;
+  min-width:0;
   font-size:22px;
   font-weight:800;
   letter-spacing:-1px}
+.tf-site-brand>span+span {
+  white-space:nowrap;
+  overflow:hidden;
+  text-overflow:ellipsis}
 .tf-site-brand>span:first-child {
   background:#e86735;
   color:white;
@@ -133,11 +138,13 @@
 .tf-hero-art {
   min-width:0;
   padding:32px 0 34px;
-  position:relative}
+  position:relative;
+  isolation:isolate}
 .tf-hero-art:before {
   content:'';
   position:absolute;
   inset:0 -20px;
+  z-index:-1;
   background:radial-gradient(ellipse at 70% 70%,#e0e6cf 0,transparent 66%);
   pointer-events:none}
 .tf-art-caption {
@@ -1106,7 +1113,35 @@ html {
 .tf-published-event strong { display:block; font-size:16px; overflow-wrap:anywhere; }
 .tf-published-event div span,.tf-published-event small { display:block; margin-top:6px; font-size:12px; color:#726d60; }
 .tf-published-event>svg { flex-shrink:0; }
+.tf-published-event.has-banner { flex-wrap:wrap; gap:0 14px; padding:0 14px 16px; border:0; border-radius:14px; overflow:hidden; background:#f5f1e9; box-shadow:0 10px 28px #463b2514; }
+.tf-published-event.has-banner:hover { box-shadow:0 14px 34px #463b2520; }
+.tf-event-banner { flex:0 0 auto; width:calc(100% + 28px); margin:0 -14px; line-height:0; background:#0b0b0b; }
+.tf-event-banner img { display:block; width:100%; height:auto; }
+.tf-published-event.has-banner>:is(.tf-event-symbol,div,svg) { margin-top:14px; }
 .tf-published-empty { padding:24px 0; color:#726d60; }
 .tf-published-empty h3 { color:#293127; margin:16px 0 8px; }
 .tf-published-empty p,.tf-published-events>p { font-size:14px; line-height:1.7; margin-bottom:24px; }
 @media(max-width:600px){.tf-published-events{padding:24px;}.tf-published-heading h2{font-size:24px;}}
+
+/* Mobile header: compact brand + nav without overlap */
+@media(max-width:800px) {
+  .tf-site-header>div {
+    width:calc(100% - 32px);
+    height:64px}
+  .tf-site-brand {
+    flex:1;
+    margin-right:14px;
+    font-size:16px;
+    letter-spacing:-.4px;
+    gap:8px}
+  .tf-site-brand>span:first-child {
+    padding:5px;
+    border-radius:8px}
+  .tf-site-nav {
+    flex-shrink:0;
+    gap:12px;
+    font-size:12px}
+  .tf-nav-account {
+    padding:8px 12px;
+    gap:6px}
+}

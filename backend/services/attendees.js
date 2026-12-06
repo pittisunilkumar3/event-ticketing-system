@@ -1,8 +1,25 @@
 const db=require('../config/db');
 const {fail,string,emailAddress}=require('./studioValidation');
 const forms=require('./registrationForms');
+// Identity is the normalized (name, email, phone) tuple. People may share an email or phone number,
+// but two tickets in one booking cannot carry the same tuple. When no name is collected the other
+// visible answers are compared as well, so shared-email forms without a name field stay usable.
+// Keep in sync with attendeeIdentity() in frontend/src/pages/CheckoutAttendees.jsx.
+const clean=v=>String(v??'').normalize('NFKC').replace(/\s+/g,' ').trim().toLowerCase();
+const phoneKey=v=>String(v??'').replace(/\D/g,'');
+function answerKey(a){
+ const v=a.value;
+ if(a.type==='file'||v==null||v===''||v===false||(Array.isArray(v)&&!v.length))return '';
+ return Array.isArray(v)?v.map(clean).sort().join('\u001f'):clean(v);
+}
+function identityKey(name,email,phone,answers,usedIds) {
+ const n=clean(name),e=clean(email),p=phoneKey(phone);
+ if(!n&&!e&&!p)return '';
+ if(n)return JSON.stringify([n,e,p]);
+ return JSON.stringify([n,e,p,answers.filter(a=>!usedIds.includes(a.id)).map(a=>[a.id,answerKey(a)]).filter(([,v])=>v).sort(([a],[b])=>a.localeCompare(b))]);
+}
 function validate(items,form,files=[],udyamPolicy) {
- const usedFiles=new Set();
+ const usedFiles=new Set(),identities=new Map();
  const result=new Map();
  for(const item of items){
   const id=Number(item.ticket_type_id),qty=Number(item.qty);
@@ -13,7 +30,7 @@ function validate(items,form,files=[],udyamPolicy) {
   const people=item.attendees.map((person,index)=>{
    if(!person||typeof person!=='object'||Array.isArray(person))fail('Enter valid attendee details.');
    const custom=ticketForm.config.attendee_mode==='fields';
-   let name='',email='',phone='';
+   let name='',email='',phone='',identityIds=[],generatedName=false;
    if(!custom){
     name=string(person.name,`Attendee ${index+1} name`,150,true);
     email=emailAddress(person.email,true).toLowerCase();
@@ -25,10 +42,19 @@ function validate(items,form,files=[],udyamPolicy) {
    let answers,attendeeForm;
    try{attendeeForm=require('./udyam').attendeeForm(ticketForm,person,udyamPolicy);answers=forms.answersFor(attendeeForm.config,person.registration_answers,ownFiles);}catch(e){e.message=`${name||`Attendee ${index+1}`}: ${e.message}`;throw e;}
    if(custom){
-    const value=type=>answers.find(a=>a.type===type&&a.value)?.value||'';
-    name=string(value('name'),`Attendee ${index+1} name`,150)||`Attendee ${index+1}`;
-    email=emailAddress(value('email')).toLowerCase();
-    phone=string(value('tel'),'Phone number',40);
+    const pick=type=>answers.find(a=>a.type===type&&a.value);
+    const nameAnswer=pick('name'),emailAnswer=pick('email'),phoneAnswer=pick('tel');
+    name=string(nameAnswer?.value||'',`Attendee ${index+1} name`,150);
+    email=emailAnswer?emailAddress(emailAnswer.value).toLowerCase():'';
+    phone=string(phoneAnswer?.value||'','Phone number',40);
+    identityIds=[nameAnswer,emailAnswer,phoneAnswer].filter(Boolean).map(a=>a.id);
+    if(!name)name=`Attendee ${index+1}`,generatedName=true;
+   }
+   const key=identityKey(generatedName?'':name,email,phone,answers,identityIds);
+   if(key){
+    const first=identities.get(key),at=`ticket type ${id} · Attendee ${index+1}`;
+    if(first)fail(`Duplicate attendee: ${at} repeats ${first.id===id?`Attendee ${first.index+1}`:`ticket type ${first.id} · Attendee ${first.index+1}`}${first.name?` (${first.name})`:''}. Each ticket needs a different attendee. Enter that person's correct details.`);
+    identities.set(key,{id,index,name:generatedName?(email||phone):name});
    }
    return {name,email,phone,position:index,answers,files:ownFiles,form:attendeeForm};
   });

@@ -1,6 +1,6 @@
 const express=require('express');
 const bcrypt=require('bcryptjs');
-const jwt=require('jsonwebtoken');
+const tokens=require('../services/authTokens');
 const db=require('../config/db');
 const {asyncHandler:wrap}=require('../middleware/errorHandler');
 const {verifyToken,requireSuperAdmin}=require('../middleware/auth');
@@ -48,18 +48,22 @@ organizer.delete('/team/:id',requireSuperAdmin,wrap(async(req,res)=>{
 }));
 const platform=express.Router();
 platform.post('/login',rateLimit(15,15*60000),wrap(async(req,res)=>{
- const email=String(req.body.email || '').toLowerCase().trim();
+ const {email:inputEmail,password}=req.body || {};
+ if(typeof inputEmail!=='string'||!inputEmail.trim()||inputEmail.length>150||typeof password!=='string'||!password||Buffer.byteLength(password)>72) fail('Invalid email or password.',401);
+ const email=inputEmail.toLowerCase().trim();
  const [[admin]]=await db.platform.query('SELECT * FROM platform_admins WHERE email=? AND active=TRUE',[email]);
- if(!admin || typeof req.body.password!=='string' || !await bcrypt.compare(req.body.password,admin.password_hash)) fail('Invalid email or password.',401);
- ok(res,{token:jwt.sign({id:admin.id,type:'platform'},process.env.JWT_SECRET,{expiresIn:'4h'}),admin:{id:admin.id,name:admin.name}});
+ if(!admin || !await bcrypt.compare(password,admin.password_hash)) fail('Invalid email or password.',401);
+ ok(res,{token:tokens.platform(admin),admin:{id:admin.id,name:admin.name}});
 }));
 platform.use(wrap(async(req,res,next)=>{
  try {
-  const decoded=jwt.verify((req.get('Authorization') || '').replace(/^Bearer /,''),process.env.JWT_SECRET);
+  const header=req.get('Authorization') || '';
+  if(!header.startsWith('Bearer ')) fail('Platform administrator sign-in required.',401);
+  const decoded=tokens.verify(header.slice(7),'platform');
   if(decoded.type!=='platform') fail('Platform administrator access required.',403);
-  const [[admin]]=await db.platform.query('SELECT id,name,email FROM platform_admins WHERE id=? AND active=TRUE',[decoded.id]);
-  if(!admin) fail('Platform account unavailable.',401);
-  req.platformAdmin=admin;
+  const [[admin]]=await db.platform.query('SELECT id,name,email,password_hash FROM platform_admins WHERE id=? AND active=TRUE',[decoded.id]);
+  if(!tokens.current(decoded,admin)) fail('Platform account unavailable.',401);
+  req.platformAdmin={id:admin.id,name:admin.name,email:admin.email};
  }catch(e){return res.status(e.statusCode || 401).json({success:false,message:'Platform administrator sign-in required.'});}
  next();
 }));
@@ -71,7 +75,7 @@ platform.post('/withdrawals/:id/review',wrap(async(req,res)=>ok(res,await withdr
 platform.post('/withdrawals/:id/sync',wrap(async(req,res)=>{await require('../services/bankPayouts').reconcile(req.params.id);ok(res);}));
 platform.get('/settings/payouts',wrap(async(req,res)=>{res.set('Cache-Control','no-store');ok(res,{payout:require('./payoutSettings').safe(await require('./payoutSettings').get()),site_url:process.env.PUBLIC_SITE_URL||'http://localhost:5173'});}));
 platform.put('/settings/payouts',wrap(async(req,res)=>ok(res,{payout:await require('./payoutSettings').save(req.body,req.platformAdmin.id)})));
-platform.get('/booking-payments',wrap(async(req,res)=>{const [payments]=await db.platform.query('SELECT p.id,p.organization_id,p.event_id,p.order_id,p.mode,p.amount_minor,p.currency,p.status,p.provider_order_id,p.provider_payment_id,p.created_at,o.name organization_name FROM booking_payments p JOIN organizations o ON o.id=p.organization_id ORDER BY p.created_at DESC LIMIT 100');ok(res,{payments});}));
+platform.get('/booking-payments',wrap(async(req,res)=>{const [payments]=await db.platform.query("SELECT p.id,p.organization_id,p.event_id,p.order_id,p.mode,p.amount_minor,p.currency,p.status,p.provider_order_id,p.provider_payment_id,p.created_at,o.name organization_name FROM booking_payments p JOIN organizations o ON o.id=p.organization_id ORDER BY (p.status='review' AND p.provider_payment_id IS NOT NULL) DESC,p.created_at DESC LIMIT 100");ok(res,{payments});}));
 platform.post('/booking-payments/:id/refund',wrap(async(req,res)=>ok(res,await require('../services/bookingPayments').refund(req.params.id))));
 platform.post('/purchases/:id/reconcile',wrap(async(req,res)=>ok(res,await payments.reconcile(req.params.id))));
 platform.get('/settings',wrap(async(req,res)=>ok(res,{smtp:require('./settings').safe(await require('./settings').getSmtp()),payments_ready:await payments.configured(),webhook_ready:Boolean((await paymentSettings.get()).webhook_secret),site_url:process.env.PUBLIC_SITE_URL||'http://localhost:5173'})));
@@ -124,7 +128,9 @@ platform.patch('/organizations/:id/status',wrap(async(req,res)=>{
   if(before.status!==req.body.status){
     await require('./platformMail').enqueue(conn,req.body.status==='active'?'organization_reactivated':'organization_suspended',before.id,before.owner_email,{organization_name:before.name,owner_name:before.name,workspace_url:siteUrl(before)+'/admin',reason},'status:'+require('node:crypto').randomUUID());
   }
-  await conn.commit();ok(res);
+  await conn.commit();
+  if(before.status!==req.body.status)await require('../services/runtimeCoordination').bump(before.id).catch(error=>console.error('Organization status notification failed:',error.code || 'COORDINATION_ERROR'));
+  ok(res);
  }catch(e){await conn.rollback();throw e;}finally{conn.release();}
 }));
 platform.get('/organizations/:id/events',wrap(async(req,res)=>{

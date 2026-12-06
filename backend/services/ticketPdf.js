@@ -17,7 +17,7 @@ async function imageData(value) {
   return `data:${mime};base64,${(await fs.readFile(filename)).toString('base64')}`;
 }
 async function ticketPdf(data) {
-  if (active >= 2) throw Object.assign(new Error('Ticket previews are busy. Please try again.'), {statusCode:503});
+  if (active >= 2) throw Object.assign(new Error('Ticket previews are busy. Please try again.'), {statusCode:503, retryable:true, retryReason:'ticket_pdf_busy'});
   active++;
   let browser;
   try {

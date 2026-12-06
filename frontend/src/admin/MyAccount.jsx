@@ -224,14 +224,15 @@ function PasswordForm({ onUpdate }) {
     }
     setSaving(true);
     try {
-      await api.patch("/auth/password", {
+      const { data } = await api.patch("/auth/password", {
         current_password: form.current,
         new_password: form.next,
       });
+      session.setItem("admin_token", data.data.token);
       setForm(empty);
       setVisible(false);
       setAttempted(false);
-      setMessage({ type: "success", text: "Your password has been updated." });
+      setMessage({ type: "success", text: "Your password has been updated. Other sessions have been revoked." });
       api
         .get("/auth/me")
         .then(({ data }) => onUpdate(data.data.admin))
@@ -280,7 +281,7 @@ function PasswordForm({ onUpdate }) {
             type={visible ? "text" : "password"}
             autoComplete="new-password"
             required
-            minLength={6}
+            minLength={12}
             value={form.next}
             aria-describedby="account-password-help"
             onChange={(e) => setForm({ ...form, next: e.target.value })}
@@ -290,7 +291,7 @@ function PasswordForm({ onUpdate }) {
             type={visible ? "text" : "password"}
             autoComplete="new-password"
             required
-            minLength={6}
+            minLength={12}
             aria-invalid={mismatch}
             aria-describedby={
               mismatch ? "account-password-mismatch" : undefined
@@ -309,8 +310,8 @@ function PasswordForm({ onUpdate }) {
           </p>
         )}
         <p id="account-password-help" className="account-field-hint">
-          At least 6 characters. A longer phrase is easier to remember and
-          harder to guess.
+          Use at least 12 characters and at most 72 bytes. Changing your password
+          signs out your other sessions.
         </p>
         <div className="account-actions">
           <button

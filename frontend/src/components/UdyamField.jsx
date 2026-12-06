@@ -11,10 +11,12 @@ export default function UdyamField({id,value={},onChange,onUpload,disabled=false
     {!couponApplied&&value.error&&<p role="alert">{value.error}</p>}
     {!couponApplied&&value.number&&policy?.certificate_required&&<div className="udyam-certificate">
       <label htmlFor={id+'_certificate'}>Udyam certificate <span>(required)</span></label>
-      <input key={value.number} id={id+'_certificate'} type="file" accept=".pdf,.png,.jpg,.jpeg,.webp" required disabled={disabled||couponApplied} aria-describedby={id+'_certificate_help'} aria-invalid={Boolean(value.fileError)} onChange={e=>onUpload(e.target.files[0]||null)}/>
+      <input key={value.number} id={id+'_certificate'} type="file" accept=".pdf,.png,.jpg,.jpeg,.webp" disabled={disabled||couponApplied||value.uploading} aria-describedby={id+'_certificate_help'} aria-invalid={Boolean(value.fileError)} onChange={e=>onUpload(e.target.files[0]||null)}/>
       <p id={id+'_certificate_help'}>Upload the certificate for this Udyam Registration Number. PDF, PNG, JPEG or WebP · Up to 2 MB.</p>
       {value.fileError&&<p role="alert">{value.fileError}</p>}
+      {value.uploading&&<p role="status">Uploading certificate…</p>}
+      {value.certificate_id&&<p role="status">Certificate uploaded ✓</p>}
     </div>}
-    {!couponApplied&&value.status==='accepted'&&<p className="udyam-verified" role="status">{policy?.certificate_required&&!value.certificate?'Upload your certificate to continue with the discount.':`Number format accepted · ${amount} discount requested for this ticket.`}</p>}
+    {!couponApplied&&value.status==='accepted'&&<p className="udyam-verified" role="status">{policy?.certificate_required&&!value.certificate_id?`Number format accepted · upload your certificate to continue with the ${amount} discount.`:`Number format accepted · ${amount} discount requested for this ticket.`}</p>}
   </div>;
 }

@@ -2,7 +2,7 @@ export function isVisibleTicket(ticket) {
   return !ticket.archived_at && ticket.sale_status !== 'paused' && (ticket.is_active == null || Number(ticket.is_active) === 1);
 }
 export function ticketLimit(ticket) {
-  return Math.max(0, Math.min(Number(ticket.available), Number(ticket.max_per_order)));
+  return Math.max(0, Number(ticket.max_per_order) || 0);
 }
 export function canSelectTicket(ticket) {
   return isVisibleTicket(ticket) && Boolean(ticket.is_on_sale) && ticketLimit(ticket) >= Number(ticket.min_per_order);

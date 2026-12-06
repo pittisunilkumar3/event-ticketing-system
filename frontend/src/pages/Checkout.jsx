@@ -10,7 +10,7 @@ import {
 import api from '../api/client';
 import {getPublicData} from '../settings/publicStartup';
 import {loadCheckout} from '../saas/razorpayCheckout';
-import { formatCurrency, formatDateTime } from '../utils/format';
+import { formatCurrency } from '../utils/format';
 import Icon from '../components/Icon';
 import CustomerState from '../components/CustomerState';
 import './booking.css';
@@ -20,6 +20,8 @@ import {watchEventContent} from '../settings/watchEventContent';
 import CheckoutAttendees,{attendeePayload} from './CheckoutAttendees';
 import {checkoutDestination} from './checkoutNavigation';
 import useUdyam,{udyamItems} from './useUdyam';
+import {useSiteSettings} from '../settings/SiteSettingsContext';
+import {rememberBookingAccess} from './bookingAccess';
 export default function Checkout() {
   const { slug } = useParams(),
     [params] = useSearchParams(),
@@ -40,11 +42,11 @@ export default function Checkout() {
     params.get('tickets') ||
     state?.items?.map((i) => i.ticket_type_id + ':' + i.qty).join(',') ||
     '';
-  useEffect(()=>{couponRequest.current++;setCouponInput('');setCouponQuote(null);setCouponError('');setCouponBusy(false);},[slug,cart]);
   const storageKey='event-checkout:'+window.location.pathname+':'+cart;
   const requestKey=useCallback(()=>{let key=sessionStorage.getItem(storageKey);if(!key){key=crypto.randomUUID();sessionStorage.setItem(storageKey,key);}return key;},[storageKey]);
-  const udyam=useUdyam({policy:data?.udyamDiscount,resetKey:storageKey});
+  const udyam=useUdyam({policy:data?.udyamDiscount,resetKey:storageKey,eventId:data?.event.id});
   const quoteItems=JSON.stringify(udyamItems(cart.split(',').filter(Boolean).map(s=>{const [id,qty]=s.split(':');return {id:Number(id),qty:Number(qty)};}),udyam.records));
+  useEffect(()=>{couponRequest.current++;setCouponInput('');setCouponQuote(null);setCouponError('');setCouponBusy(false);},[slug,cart]);
   useEffect(() => {
     const controller = new AbortController();
     setData(null);
@@ -80,8 +82,8 @@ export default function Checkout() {
     api.post('/checkout/quote',{event_id:data.event.id,items,request_key:requestKey()},{signal:controller.signal}).then(r=>{if(!controller.signal.aborted)setBaseQuote(r.data.data);}).catch(e=>{if(!controller.signal.aborted)setQuoteError(e.response?.data?.message||'Unable to calculate the total. Please retry.');});
     return()=>controller.abort();
   },[data?.event.id,quoteItems,quoteReload,udyam.blocked,requestKey]);
-  function finish(result){sessionStorage.removeItem(storageKey);navigate('/confirmation/'+result.order.booking_ref,{replace:true,state:{fresh:result,email:result.order.email}});}
-  useEffect(()=>{let active=true;setPending(null);const token=sessionStorage.getItem(storageKey);if(token)api.post('/booking-payments/status',{}, {headers:{'x-booking-token':token}}).then(r=>{if(!active)return;if(r.data.data.paid)finish(r.data.data);else setPending(r.data.data);}).catch(()=>{});return()=>{active=false;};},[storageKey]);
+  function finish(result){rememberBookingAccess(result.order.booking_ref,result.booking_access_token);sessionStorage.removeItem(storageKey);navigate('/confirmation/'+result.order.booking_ref,{replace:true,state:{fresh:result,email:result.order.email}});}
+  useEffect(()=>{let active=true;setPending(null);const resume=new URLSearchParams(window.location.search).get('resume');if(resume){sessionStorage.setItem(storageKey,resume);window.history.replaceState({},'',window.location.pathname+window.location.search.replace(/[?&]resume=[^&]+/,''));}const token=sessionStorage.getItem(storageKey);if(token)api.post('/booking-payments/status',{}, {headers:{'x-booking-token':token}}).then(r=>{if(!active)return;if(r.data.data.paid)finish(r.data.data);else setPending(r.data.data);}).catch(()=>{});return()=>{active=false;};},[storageKey]);
   async function checkPayment(){setBusy(true);setError('');try{const r=await api.post('/booking-payments/status',{}, {headers:{'x-booking-token':sessionStorage.getItem(storageKey)}});if(r.data.data.paid)finish(r.data.data);else{setPending(r.data.data);setError(r.data.data.payment.status==='review'?'Payment needs review. Please contact the organizer with your booking reference.':'Payment is not confirmed yet. You can resume checkout or check again.');}}catch(e){setError(e.response?.data?.message||'Unable to check payment.');}finally{setBusy(false);}}
   async function pay(result){
     if(result.paid){finish(result);return;}
@@ -115,7 +117,7 @@ export default function Checkout() {
         i.type?.is_on_sale &&
         Number.isInteger(i.qty) &&
         i.qty >= i.type.min_per_order &&
-        i.qty <= Math.min(i.type.available, i.type.max_per_order)
+        i.qty <= Number(i.type.max_per_order)
     );
   async function applyCoupon(e){
     if(udyam.entered){e.preventDefault();return;}
@@ -154,13 +156,23 @@ export default function Checkout() {
         form_revision:data.registrationForm?.revision||0,
       };
       const attachments=attendeeData.attachments;
-      let body=payload;
-      if(attachments.length){body=new FormData();body.append('booking',JSON.stringify(payload));for(const f of attachments)body.append(f.name,f.file);}
-      const {data:r}=await api.post('/orders',body,attachments.length?{headers:{'Content-Type':'multipart/form-data'}}:undefined);
-      await pay(r.data);
+      const sendOrder=()=>{
+        let body=payload;
+        if(attachments.length){body=new FormData();body.append('booking',JSON.stringify(payload));for(const f of attachments)body.append(f.name,f.file);}
+        return api.post('/orders',body,attachments.length?{headers:{'Content-Type':'multipart/form-data'}}:undefined);
+      };
+      let res;
+      for(let attempt=0;;attempt++){
+        try{res=await sendOrder();break;}
+        catch(err){
+          if(err.response||attempt>=2)throw err;
+          await new Promise(r=>setTimeout(r,1500*(attempt+1)));
+        }
+      }
+      await pay(res.data);
     } catch (e) {
       setError(
-        e.response?.data?.message || e.message || 'Booking failed. Please try again.'
+        e.response?.data?.message || (e.message === 'Network Error' ? 'Your network connection dropped while confirming the booking. Check your internet and tap Pay again — you will not be charged twice.' : e.message) || 'Booking failed. Please try again.'
       );
       if(e.response?.data?.message?.startsWith('Prices or taxes changed')){setCouponQuote(null);setQuoteReload(n=>n+1);}
       if(e.response?.data?.message?.toLowerCase().includes('coupon')){setCouponQuote(null);setCouponError(e.response.data.message);}
@@ -173,10 +185,12 @@ export default function Checkout() {
 
 export function CheckoutPageView({data,items,people={},pending=null,busy=false,error='',pages=[],editLink,total,count,onBook,onPersonChange,onCheckPayment,onStartNew,couponInput='',couponQuote=null,couponError='',couponBusy=false,onApplyCoupon,onCouponChange,baseQuote=null,quoteError='',pricingBusy=false,onRetryQuote,udyam,studentReq=null}) {
   const {event}=data;
+  const {booking_notice}=useSiteSettings();
   const tax=pending?readTaxSnapshot(pending.order.tax_snapshot):(couponQuote||baseQuote)?.tax;
   const discountQuote=couponQuote||baseQuote;
   let breakdown=discountQuote?.breakdown;
   if(pending){try{breakdown=JSON.parse(pending.order.coupon_breakdown||'null');}catch{breakdown=null;}}
+  const freeLabel=total===0&&items.length===1&&items[0].type?.price_label?items[0].type.price_label:null;
 
   return (
     <main className={`booking-page checkout-page event-theme-${eventThemeId(event.page_theme)}`}>
@@ -217,12 +231,12 @@ export function CheckoutPageView({data,items,people={},pending=null,busy=false,e
             <div className="demo-payment">
               <Icon name="ticket" />
               <div>
-                <strong>{total===0?'Free registration':data.payment?.mode==='live'?'Secure payment with Razorpay':'Razorpay test checkout'}</strong>
+                <strong>{total===0?(freeLabel?freeLabel+' registration':'Free registration'):data.payment?.mode==='live'?'Secure payment with Razorpay':'Razorpay test checkout'}</strong>
                 <p>
                   {total===0?'Confirm to receive your entry tickets.':!data.payment?.configured||!data.payment?.has_webhook_secret?'Online payments are not available yet. Please contact the organizer.':data.payment?.mode==='live'?'Complete payment to receive your tickets. Your booking is confirmed after payment verification.':'Test mode is active. No real money is collected, and test balances cannot be withdrawn.'}
                 </p>
               </div>
-              <span>{total===0?'FREE':data.payment?.mode==='live'?'SECURE':'TEST MODE'}</span>
+              <span>{total===0?(freeLabel?freeLabel.toUpperCase():'FREE'):data.payment?.mode==='live'?'SECURE':'TEST MODE'}</span>
             </div>
             {pending&&<div className="booking-alert"><strong>Booking {pending.order.booking_ref}</strong><p>{pending.order.customer_name} · {pending.order.email}</p><p>Payment status: {pending.payment.status.replaceAll('_',' ')}. Your original total is {formatCurrency(pending.order.total_amount,pending.order.currency)}. Unpaid reservations are held for 15 minutes.</p><button type="button" disabled={busy} onClick={onCheckPayment}>Check payment</button>{pending.payment.status==='expired'&&<button type="button" disabled={busy} onClick={onStartNew}>Start a new booking</button>}</div>}
             {error && (
@@ -233,10 +247,11 @@ export function CheckoutPageView({data,items,people={},pending=null,busy=false,e
             )}
             {!pending&&pricingBusy&&<p role="status">{quoteError||'Calculating your total and taxes…'} {quoteError&&<button type="button" className="booking-text-link" onClick={onRetryQuote}>Retry total</button>}</p>}
             {!pending&&udyam?.blocked&&<p role="status">Correct the highlighted Udyam fields, or clear them to continue at full price.</p>}
+            {booking_notice&&data.bookingNoticeEnabled!==false&&<p className="checkout-booking-notice" role="note">{booking_notice}</p>}
             <button className="booking-primary" disabled={busy||couponBusy||pricingBusy||(!pending&&udyam?.blocked)||(total>0&&(!data.payment?.configured||!data.payment?.has_webhook_secret))||(pending&&!pending.payment.can_pay)}>
               {busy
                 ? 'Preparing payment…'
-                : (pending?'Resume payment':total===0?'Confirm free booking':'Pay securely') + ' · ' + formatCurrency(total)}
+                : (pending?'Resume payment':total===0?(freeLabel?'Confirm '+freeLabel+' booking':'Confirm booking'):'Pay securely') + ' · ' + formatCurrency(total)}
               <Icon name="arrow" />
             </button>
             <p className="checkout-fineprint">
@@ -259,16 +274,13 @@ export function CheckoutPageView({data,items,people={},pending=null,busy=false,e
           </form>
           <aside className="checkout-summary">
             <div className="checkout-summary-banner">
-              {event.banner_image && <img src={event.banner_image} alt="" />}
+              {event.banner_image && <img src={event.banner_small || event.banner_image} alt="" />}
               <span>{event.category || 'YOUR EXPERIENCE'}</span>
             </div>
             <div className="checkout-summary-body">
               <small>YOU’RE GOING TO</small>
               <h2>{event.title}</h2>
-              <p>
-                <Icon name="calendar" />
-                {formatDateTime(event.start_datetime)}{event.schedule_text && <span style={{display:'block'}}>{event.schedule_text}</span>}
-              </p>
+              {event.schedule_text && <p>{event.schedule_text}</p>}
               <p>
                 {event.venue} · {event.city}
               </p>
@@ -281,11 +293,11 @@ export function CheckoutPageView({data,items,people={},pending=null,busy=false,e
                         {i.qty} × {formatCurrency(i.type?.price)}
                       </small>
                     </span>
-                    <span className="checkout-line-price">{line?.discount_minor>0?<><s>{formatCurrency(line.subtotal_minor/100)}</s><strong>{formatCurrency(line.total_minor/100)}</strong><small>{breakdown?.udyam?'Udyam savings':'Coupon savings'}: {formatCurrency(line.discount_minor/100)}</small></>:<><strong>{formatCurrency(i.qty * (i.type?.price||0))}</strong>{line&&!line.eligible&&!breakdown?.udyam&&<small>Coupon does not apply</small>}</>}{taxLine?.profile_id&&<small>{taxLine.price_mode==='inclusive'?<>Includes {formatCurrency(taxLine.tax_minor/100)} tax</>:<>With tax: {formatCurrency(taxLine.total_minor/100)}</>}</small>}</span>
+                    <span className="checkout-line-price">{line?.discount_minor>0?<><s>{formatCurrency(line.subtotal_minor/100)}</s><strong>{formatCurrency(line.total_minor/100)}</strong><small>{breakdown?.udyam?'Udyam savings':'Coupon savings'}: {formatCurrency(line.discount_minor/100)}</small></>:<><strong>{formatCurrency(i.qty * (i.type?.price||0))}</strong>{line&&!line.eligible&&!breakdown?.udyam&&<small>Coupon does not apply</small>}</>}{taxLine?.profile_id&&<small>{taxLine.price_mode==='inclusive'?<>Includes {formatCurrency(taxLine.tax_minor/100)} taxes</>:<>With taxes: {formatCurrency(taxLine.total_minor/100)}</>}</small>}</span>
                   </div>
                 );})}
               </div>
-              {!pending&&<form className="checkout-coupon" onSubmit={onApplyCoupon}>
+              {!pending&&data.couponsEnabled!==false&&<form className="checkout-coupon" onSubmit={onApplyCoupon}>
                 <label htmlFor="checkout-coupon-code">Have a coupon code?</label><div><input id="checkout-coupon-code" value={couponInput} placeholder="Enter coupon code" maxLength={40} autoComplete="off" disabled={busy||couponBusy||udyam?.entered} onChange={e=>onCouponChange(e.target.value.toUpperCase())}/>{couponQuote?<button type="button" disabled={busy} onClick={()=>onCouponChange('')}>Remove</button>:<button disabled={busy||couponBusy||pricingBusy||udyam?.entered||!couponInput.trim()}>{couponBusy?'Checking…':'Apply'}</button>}</div>
                 {udyam?.entered&&<p>Clear the Udyam Registration Numbers to use a coupon instead.</p>}
                 {couponError&&<p role="alert">{couponError}</p>}{couponQuote&&<p className="coupon-applied" role="status">{couponQuote.coupon.code} applied · You save {formatCurrency(couponQuote.discount_minor/100)}</p>}

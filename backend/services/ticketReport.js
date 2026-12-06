@@ -5,11 +5,11 @@ const ticketStatus = "CASE WHEN o.status IN ('cancelled','refunded') THEN 'cance
 const joins = `FROM tickets t JOIN orders o ON o.id=t.order_id
  JOIN events e ON e.id=o.event_id JOIN ticket_types tt ON tt.id=t.ticket_type_id
  LEFT JOIN order_attendees a ON a.id=t.attendee_id AND a.order_id=o.id`;
-const columns = `t.id,t.ticket_code,t.order_id,t.ticket_type_id,t.checked_in_at,
+const columns = `t.id,t.ticket_code,t.order_id,t.ticket_type_id,CONVERT_TZ(t.checked_in_at,'+00:00','+05:30') AS checked_in_at,
  COALESCE(NULLIF(t.attendee_name,''),NULLIF(a.name,''),o.customer_name) AS attendee_name,
  a.email AS attendee_email,a.phone AS attendee_phone,a.answers_json,
  tt.name AS type_name,e.id AS event_id,e.title AS event_title,
- o.booking_ref,o.status AS order_status,o.created_at AS booked_at,
+ o.booking_ref,o.status AS order_status,CONVERT_TZ(o.created_at,'+00:00','+05:30') AS booked_at,
  o.customer_name AS booking_contact,o.email AS booking_email,o.phone AS booking_phone,
  o.payment_method,${ticketStatus} AS ticket_status`;
 
@@ -40,8 +40,8 @@ function where(filters) {
  const clauses=['o.archived_at IS NULL',filters.booking_group==='test'?"o.payment_method IN ('mock','razorpay_test')":"o.payment_method NOT IN ('mock','razorpay_test')"];
  const values=[];
  for(const [key,column] of [['status','o.status'],['event_id','o.event_id'],['ticket_type_id','t.ticket_type_id'],['ticket_status',ticketStatus]])if(filters[key]){clauses.push(`${column}=?`);values.push(filters[key]);}
- if(filters.from){clauses.push('o.created_at>=?');values.push(filters.from);}
- if(filters.to){clauses.push('o.created_at<DATE_ADD(?,INTERVAL 1 DAY)');values.push(filters.to);}
+ if(filters.from){clauses.push('o.created_at>=DATE_SUB(?,INTERVAL 330 MINUTE)');values.push(filters.from);}
+ if(filters.to){clauses.push('o.created_at<DATE_ADD(DATE_SUB(?,INTERVAL 330 MINUTE),INTERVAL 1 DAY)');values.push(filters.to);}
  if(filters.search){
   const fields=['t.ticket_code','t.attendee_name','a.name','a.email','a.phone','o.booking_ref','o.customer_name','o.email','o.phone'];
   clauses.push('('+fields.map(field=>`${field} LIKE ? ESCAPE '='`).join(' OR ')+')');
@@ -67,13 +67,25 @@ function csvCell(value) {
  if(/^[\s\x00-\x1f]*[=+\-@]/.test(text)||/^[\t\r\n]/.test(text))text="'"+text;
  return '"'+text.replaceAll('"','""')+'"';
 }
-const exportColumns=[['Ticket number','ticket_code'],['Attendee name','attendee_name'],['Attendee email','attendee_email'],['Attendee phone','attendee_phone'],['Event','event_title'],['Pass','type_name'],['Booking reference','booking_ref'],['Booking status','order_status'],['Ticket status','ticket_status'],['Booked at','booked_at'],['Checked in at','checked_in_at'],['Booking contact','booking_contact'],['Booking email','booking_email'],['Booking phone','booking_phone'],['Payment method','payment_method'],['Registration answers','answers']];
+const exportColumns=[['Ticket number','ticket_code'],['Attendee name','attendee_name'],['Attendee email','attendee_email'],['Attendee phone','attendee_phone'],['Event','event_title'],['Pass','type_name'],['Booking reference','booking_ref'],['Booking status','order_status'],['Ticket status','ticket_status'],['Booked at','booked_at'],['Checked in at','checked_in_at'],['Booking contact','booking_contact'],['Booking email','booking_email'],['Booking phone','booking_phone'],['Payment method','payment_method'],['Registration answers','answers'],['Udyam discount (INR)','udyam_discount_amount']];
 const csvHeader=()=> '\ufeff'+exportColumns.map(([label])=>csvCell(label)).join(',')+'\r\n';
+function udyamDiscountAmount(row) {
+ // Use the booking snapshot, not today's policy or the whole order discount.
+ // Position is scoped to a ticket type; a missing attendee is never position 0.
+ if(!Number.isSafeInteger(row.attendee_position))return '0.00';
+ let breakdown;
+ try{breakdown=JSON.parse(row.coupon_breakdown||'null');}catch{return '0.00';}
+ const entries=breakdown?.udyam?.attendees;
+ const attendee=Array.isArray(entries)?entries.find(entry=>entry?.ticket_type_id===row.ticket_type_id&&entry.position===row.attendee_position):null;
+ const minor=attendee?.discount_minor;
+ return Number.isSafeInteger(minor)&&minor>=0?(minor/100).toFixed(2):'0.00';
+}
 function csvRow(row) {
  let answers=[];
  try{answers=JSON.parse(row.answers_json||'[]');}catch{}
  const readable=Array.isArray(answers)?answers.map(answer=>`${answer.label||answer.id}: ${Array.isArray(answer.value)?answer.value.join('; '):answer.value&&typeof answer.value==='object'?answer.value.name||JSON.stringify(answer.value):answer.value??''}`).join('\n'):'';
- return exportColumns.map(([,key])=>csvCell(key==='answers'?readable:row[key])).join(',')+'\r\n';
+ const values={...row,answers:readable,udyam_discount_amount:udyamDiscountAmount(row)};
+ return exportColumns.map(([,key])=>csvCell(values[key])).join(',')+'\r\n';
 }
 // One consistent tenant snapshot, fetched in bounded batches, including every
 // matching page. Never include file bytes, email snapshots or private settings.
@@ -85,7 +97,7 @@ async function* exportRows(filters) {
   const {sql,values}=where(filters);
   let after=0;
   while(true){
-   const [rows]=await conn.query(`SELECT ${columns} ${joins} WHERE ${sql} AND t.id>? ORDER BY t.id ASC LIMIT 1000`,[...values,after]);
+   const [rows]=await conn.query(`SELECT ${columns},a.position AS attendee_position,o.coupon_breakdown ${joins} WHERE ${sql} AND t.id>? ORDER BY t.id ASC LIMIT 1000`,[...values,after]);
    if(!rows.length)break;
    for(const row of rows)yield row;
    after=rows.at(-1).id;

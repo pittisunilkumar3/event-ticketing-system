@@ -174,4 +174,56 @@ async function transition(conn,orderId,status){
  await conn.query('SELECT id FROM discount_coupons WHERE id=? FOR UPDATE',[row.coupon_id]);
  await conn.query("UPDATE coupon_redemptions SET status=? WHERE order_id=? AND status='reserved'",[status,orderId]);
 }
-module.exports={code,fields,save,list,preview,resolveCart,calculate,reserve,transition,studentEntriesFor,checkStudentIds,reserveStudentIds,saveStudentAnswers};
+// Read current capacity under the coupon lock, not an older transaction snapshot.
+// Fetch only the row that fills the limit rather than materializing every redemption.
+async function redemptionLimitReached(conn,couponId,limit,email,lock=true){
+ const byEmail=email!==undefined;
+ const args=byEmail?[couponId,email,Number(limit)-1]:[couponId,Number(limit)-1];
+ const [[full]]=await conn.query(`SELECT id FROM coupon_redemptions WHERE coupon_id=? AND status IN ('reserved','redeemed')${byEmail?' AND email=?':''} LIMIT 1 OFFSET ?${lock?' FOR UPDATE':''}`,args);
+ return Boolean(full);
+}
+// Late-capture recovery. A released hold may take its coupon slot back only while the
+// locked coupon still has room; any other state, or a full coupon, is a conflict the
+// caller reports for manual review. Never touches another booking's redemption.
+async function reacquire(conn,orderId){
+ const [[row]]=await conn.query('SELECT * FROM coupon_redemptions WHERE order_id=? FOR UPDATE',[orderId]);
+ if(!row)return null;
+ if(row.status!=='released')return {code:'coupon_state',message:`The coupon redemption is ${row.status}, not released.`};
+ const [[coupon]]=await conn.query('SELECT * FROM discount_coupons WHERE id=? FOR UPDATE',[row.coupon_id]);
+ if(coupon.usage_limit&&await redemptionLimitReached(conn,coupon.id,coupon.usage_limit))return {code:'coupon_usage_limit',message:`Coupon ${coupon.code} has since reached its usage limit.`};
+ if(coupon.per_email_limit&&await redemptionLimitReached(conn,coupon.id,coupon.per_email_limit,row.email))return {code:'coupon_email_limit',message:`Coupon ${coupon.code} has since reached its per-email limit for this booking's email.`};
+ await conn.query("UPDATE coupon_redemptions SET status='redeemed' WHERE order_id=? AND status='released'",[orderId]);
+ return null;
+}
+// The student claims an unpaid hold gave up are exactly the college/ID answers saved for
+// the discounted attendees, so they are rebuilt from the booking rather than guessed.
+function studentEntriesForOrder(order,attendees){
+ if(!order.coupon_id)return [];
+ const raw=order.coupon_breakdown,breakdown=typeof raw==='string'?JSON.parse(raw):raw;
+ const eligible=new Set((breakdown?.lines||[]).filter(line=>line.eligible).map(line=>Number(line.ticket_type_id)));
+ const answer=(person,id,label)=>{const found=(person.answers||[]).find(a=>a.id===id&&a.label===label&&typeof a.value==='string');return found?found.value.trim():'';};
+ const entries=[];
+ for(const person of attendees){
+  if(!eligible.has(person.ticket_type_id))continue;
+  const college_name=answer(person,'f_college_name','College name'),student_id=answer(person,'f_student_id','Student ID (self-declared)');
+  if(college_name&&student_id)entries.push({ticket_type_id:person.ticket_type_id,position:person.position,college_name,student_id});
+ }
+ return entries;
+}
+async function reacquireStudentIds(conn,eventId,orderId,entries){
+ if(!entries.length)return null;
+ const conflict={code:'student_claim_conflict',message:'A student ID from this booking has since been claimed by another booking for this event.'};
+ const [used]=await conn.query('SELECT student_id,order_id FROM event_student_registrations WHERE event_id=? AND student_id IN (?)',[eventId,entries.map(e=>e.student_id)]);
+ if(used.some(row=>row.order_id!==orderId))return conflict;
+ const held=new Set(used.map(row=>row.student_id.toLowerCase()));
+ try{await reserveStudentIds(conn,eventId,orderId,entries.filter(e=>!held.has(e.student_id.toLowerCase())));}
+ catch(e){if(e.statusCode===409)return conflict;throw e;}
+ return null;
+}
+/** Whether coupon codes are offered on an event's booking UI (default on). */
+async function enabled(eventId){
+ try{const [[row]]=await db.query('SELECT value_json FROM system_settings WHERE setting_key=?',['coupon_codes:'+Number(eventId)]);
+  return row?JSON.parse(row.value_json).enabled!==false:true;
+ }catch{return true;}
+}
+module.exports={code,fields,save,list,preview,resolveCart,calculate,reserve,transition,reacquire,studentEntriesFor,studentEntriesForOrder,checkStudentIds,reserveStudentIds,reacquireStudentIds,saveStudentAnswers,enabled};

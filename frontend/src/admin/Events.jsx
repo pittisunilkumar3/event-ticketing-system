@@ -149,7 +149,7 @@ export default function Events() {
                   {event.archived_at
                     ? 'Archived'
                     : event.status === 'published'
-                      ? '● Live'
+                      ? (event.visibility === 'unlisted' ? '● Live · Private link' : '● Live')
                       : event.status === 'draft'
                         ? '○ Off / Draft'
                         : 'Cancelled'}

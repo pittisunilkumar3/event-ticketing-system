@@ -18,6 +18,7 @@ const initial = {
   end_datetime: '',
   schedule_text: '',
   status: 'draft',
+  visibility: 'listed',
   organizer_name: '',
   organizer_email: '',
   age_policy: '',
@@ -329,6 +330,23 @@ export default function EventForm() {
                     </option>
                   </select>
                 </label>
+                <label className="ea-field">
+                  Public listing
+                  <select name="visibility" value={form.visibility} onChange={change}>
+                    <option value="listed">
+                      Listed — shown on Explore events and search
+                    </option>
+                    <option value="unlisted">
+                      Private link — hidden from public listings
+                    </option>
+                  </select>
+                </label>
+                {form.visibility === 'unlisted' && (
+                  <p className="ea-hint">
+                    Only people with the event link can open and book this
+                    event. Share the link privately.
+                  </p>
+                )}
                 <p className="ea-hint">
                   Turning an event off stops new bookings. It does not cancel or
                   refund existing orders.

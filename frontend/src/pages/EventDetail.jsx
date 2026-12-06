@@ -19,6 +19,7 @@ import {eventThemeId} from './eventTheme';
 import EventTickets from './EventTickets';
 import EventDateStamp from './EventDateStamp';
 import PremiereHero from './PremiereHero';
+import JoyHero from './JoyHero';
 import ShowcaseHero, {showcaseThemes} from './ShowcaseHero';
 import EventDescription from './EventDescription';
 import {canSelectTicket, nextQuantity, validQuantity} from './ticketSelection';
@@ -82,7 +83,7 @@ export function EventPageView({data,selection={},onQuantity=()=>{},onCheckout=()
     .reduce((m, t) => Math.min(m, Number(t.price)), Infinity);
   return (
     <main className={`booking-page event-detail-page event-theme-${theme}`}>
-      {showcaseThemes.includes(theme) ? <ShowcaseHero event={event} lowest={lowest} theme={theme}/> : theme === 'premiere' ? <PremiereHero event={event} lowest={lowest}/> : <section
+      {showcaseThemes.includes(theme) ? <ShowcaseHero event={event} lowest={lowest} theme={theme}/> : theme === 'premiere' ? <PremiereHero event={event} lowest={lowest}/> : theme === 'joy' ? <JoyHero event={event} lowest={lowest}/> : <section
         className={
           'event-stage ' + (!event.banner_image ? 'event-stage-art' : 'has-banner')
         }
@@ -110,6 +111,7 @@ export function EventPageView({data,selection={},onQuantity=()=>{},onCheckout=()
                 </span>
                 <span>
                   <span style={{whiteSpace:'pre-line'}}>{event.schedule_text || formatTime(event.start_datetime)}</span> ·{' '}
+                  <Icon name="pin" />
                   {<EventVenueLink event={event}/>}
                 </span>
               </div>
@@ -126,14 +128,16 @@ export function EventPageView({data,selection={},onQuantity=()=>{},onCheckout=()
           <span>
             {Number.isFinite(lowest)
               ? lowest === 0
-                ? 'Free tickets available'
+                ? (ticketTypes||[]).find(t=>t.price_label)?.price_label
+                  ? (ticketTypes.find(t=>t.price_label).price_label + ' available')
+                  : 'Free tickets available'
                 : 'From ' + formatCurrency(lowest)
               : 'Stay tuned for ticket availability'}
           </span>
         </div>
       </div>
       <div className="booking-container event-body">
-        <EventTickets ticketTypes={ticketTypes} selection={selection} onQuantity={onQuantity} onCheckout={onCheckout}/>
+        <EventTickets ticketTypes={ticketTypes} selection={selection} onQuantity={onQuantity} onCheckout={onCheckout} tax={data.tax} udyam={data.udyamDiscount} multiDay={new Date(event.start_datetime).toDateString()!==new Date(event.end_datetime).toDateString()} coupons={data.couponsEnabled!==false} notice={data.bookingNoticeEnabled!==false}/>
         <div className="event-story">
           <section id="about" className="event-about-section">
             <span className="booking-kicker">THE EXPERIENCE</span>
@@ -173,13 +177,13 @@ export function EventPageView({data,selection={},onQuantity=()=>{},onCheckout=()
                 icon="ticket"
                 label="Admission"
                 value={event.age_policy || 'See ticket descriptions'}
-                extra="Choose the pass that suits your visit."
+                extra={event.visibility === 'unlisted' ? 'Private event · register with the link you received.' : 'Choose the pass that suits your visit.'}
               />
               <Fact
                 icon="grid"
                 label="Your ticket"
                 value="A unique QR entry pass"
-                extra="Your booking reference gives you access to your tickets."
+                extra="Use your private booking link to open your tickets."
               />
             </div>
             {event.entry_instructions && (

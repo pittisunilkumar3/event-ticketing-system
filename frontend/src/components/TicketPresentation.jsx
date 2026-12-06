@@ -31,7 +31,7 @@ export default function TicketPresentation({design,children,order={}}) {
   }).join('\n');
   return <><div ref={outer} id={id} className="ticket-presentation" style={scaled?{height:baseHeight*scale,overflow:'clip'}:undefined}>
     {(rules||sizeRule||appearanceRule||badgeRule)&&<style>{sizeRule+appearanceRule+badgeRule+rules+(rules?`#${id} .ticket-design-header{overflow:visible;}`:'')}</style>}{scaled?<div className="ticket-scale-surface" style={{width:size.referenceWidth||baseWidth,height:baseHeight,zoom:scale}}>{children}</div>:children}
-  </div>{order.event_schedule && <div className="ticket-daily-schedule" style={{padding:"12px 16px",background:"#ffffff",color:"#172033",fontSize:14,lineHeight:1.6,border:"1px solid #e2e8f0",whiteSpace:"pre-line"}}><strong>Event opening hours</strong><div>{order.event_schedule}</div></div>}</>;
+  </div></>;
 }
 
 export function TicketExtras({design,ticket={},order={},preview}) {

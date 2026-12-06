@@ -5,9 +5,14 @@ const { verifyToken } = require('../middleware/auth');
 router.use(verifyToken);
 router.get('/designs', require('../middleware/errorHandler').asyncHandler(async (req, res) => {
   const layouts = require('../services/ticketLayouts');
-  const templates = (await require('../models/Studio').templates('ticket')).filter(t => t.active).map(t => ({
-    ...t, category: layouts.find(layout => layout.id === t.config.layout?.split('--')[0])?.category || 'Horizontal',
-  }));
+  // Organizer-created designs (no event_key) come first, newest first, so they are
+  // easy to find among the built-in layout presets that follow in their usual order.
+  const custom = t => !t.event_key ? 1 : 0;
+  const templates = (await require('../models/Studio').templates('ticket')).filter(t => t.active)
+    .sort((a, b) => (custom(b) - custom(a)) || (custom(a) ? b.id - a.id : a.id - b.id))
+    .map(t => ({
+      ...t, category: layouts.find(layout => layout.id === t.config.layout?.split('--')[0])?.category || 'Horizontal',
+    }));
   res.json({ success: true, data: { templates, defaultDesign: require('../services/studioDefaults').ticket } });
 }));
 

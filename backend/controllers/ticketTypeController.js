@@ -53,7 +53,13 @@ function udyamMinor(value){
   if(!/^\d+$/.test(String(value))||Number(value)>100000000)fail('Enter the Udyam offer as a valid amount.');
   return Number(value);
 }
-
+function priceLabel(value){
+  if(value===null||value===undefined||value==='') return null;
+  if(typeof value!=='string') fail('Enter the price label as text.');
+  const label=value.trim();
+  if(label.length>60) fail('Price label must be 60 characters or fewer.');
+  return label;
+}
 /** POST /api/admin/ticket-types */
 const create = asyncHandler(async (req, res) => {
   const { event_id, name, price, quantity } = req.body;
@@ -78,10 +84,11 @@ const create = asyncHandler(async (req, res) => {
     sales_start: date(req.body.sales_start,'Sales start'),
     sales_end: date(req.body.sales_end,'Sales end'),
     is_active:req.body.is_active ?? true, min_per_order:req.body.min_per_order ?? 1, max_per_order:req.body.max_per_order ?? 10, sort_order:req.body.sort_order ?? 0,
-    udyam_discount_minor: udyamMinor(req.body.udyam_discount_minor),
-    offer_price: offerPrice(req.body.offer_price, req.body.price),
     template_id: req.body.template_id || null,
     email_template_id:req.body.email_template_id||null,submission_url:req.body.submission_url||null,guidelines_url:req.body.guidelines_url||null,
+    udyam_discount_minor: udyamMinor(req.body.udyam_discount_minor),
+    offer_price: offerPrice(req.body.offer_price, req.body.price),
+    price_label: priceLabel(req.body.price_label),
   });
   res.status(201).json({ success: true, message: 'Ticket type created', data: { ticketType: type } });
 });
@@ -106,6 +113,7 @@ const update = asyncHandler(async (req, res) => {
   for(const key of ['sales_start','sales_end']) if(key in fields) fields[key]=date(fields[key],key);
   if('udyam_discount_minor' in fields) fields.udyam_discount_minor=udyamMinor(fields.udyam_discount_minor);
   if('offer_price' in fields) fields.offer_price=offerPrice(fields.offer_price, fields.price!==undefined?fields.price:type.price);
+  if('price_label' in fields) fields.price_label=priceLabel(fields.price_label);
   const updated = await TicketType.update(type.id, fields);
   res.json({ success: true, message: 'Ticket type updated', data: { ticketType: updated } });
 });

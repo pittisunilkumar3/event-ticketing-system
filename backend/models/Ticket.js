@@ -61,16 +61,6 @@ const Ticket = {
     return {...ticket,email_snapshot:undefined,attendee_answers:attendee_answers_json?JSON.parse(attendee_answers_json):[]};
   },
 
-  async checkIn(code, connection = db) {
-    const [result] = await connection.query(
-      `UPDATE tickets t JOIN orders o ON o.id=t.order_id
-       SET t.status = 'checked_in', t.checked_in_at = NOW()
-       WHERE o.archived_at IS NULL AND t.ticket_code = ? AND t.status = 'valid' AND o.status = 'paid'`,
-      [code]
-    );
-    return result.affectedRows > 0;
-  },
-
   async countByStatus(eventId = null) {
     const params = [];
     let sql = `SELECT t.status, COUNT(*) AS count FROM tickets t JOIN orders o ON o.id=t.order_id WHERE o.archived_at IS NULL`;

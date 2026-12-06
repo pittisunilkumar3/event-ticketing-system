@@ -10,7 +10,7 @@ function errorHandler(err, req, res, next) {
     return res.status(409).json({ success: false, message: 'Cannot perform action — related records exist.' });
   }
   if (err.code === 'ECONNREFUSED') {
-    return res.status(503).json({ success: false, message: 'Database unavailable. Is XAMPP MySQL running?' });
+    return res.status(503).json({ success: false, message: 'Service temporarily unavailable. Please try again.' });
   }
 
   // Multer (upload) errors
@@ -21,7 +21,7 @@ function errorHandler(err, req, res, next) {
   const status = err.statusCode || 500;
   res.status(status).json({
     success: false,
-    message: err.message || 'Internal server error',
+    message: status >= 500 ? 'The request could not be completed. Please try again.' : err.message || 'Request failed.',
     ...(process.env.NODE_ENV === 'development' && { stack: err.stack }),
   });
 }

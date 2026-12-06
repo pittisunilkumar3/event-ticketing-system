@@ -92,5 +92,5 @@ async function webhook(req,res,next){try{
  }catch(e){next(e);}}
 let running=false;
 async function tick(){if(running)return;running=true;try{const [rows]=await db.platform.query("SELECT withdrawal_id FROM wallet_payouts WHERE status NOT IN ('failed','cancelled','rejected','reversed') AND (checked_at IS NULL OR checked_at<DATE_SUB(NOW(),INTERVAL 1 MINUTE)) ORDER BY COALESCE(checked_at,created_at) LIMIT 25");for(const row of rows)await reconcile(row.withdrawal_id);}finally{running=false;}}
-function startWorker(){const timer=setInterval(()=>tick().catch(()=>console.error('Bank payout reconciliation needs attention.')),60000);timer.unref();}
+function startWorker(){return require('./workerTimer')(tick,60000,()=>console.error('Bank payout reconciliation needs attention.'));}
 module.exports={prepare,reconcile,webhook,startWorker,tick,validateBank};

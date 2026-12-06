@@ -9,8 +9,33 @@ function registrationConfig(config,udyamEnabled) {
 function udyamRequired(config,answers={}) {
  return Boolean(config?.enabled&&visibleFields(config.fields||[],answers).some(f=>f.id==='f_udyam_number'&&f.required));
 }
+// Mirrors identityKey() in backend/services/attendees.js: identity is the normalized
+// (name, email, phone) tuple; without a name the other visible answers are compared too.
+const clean=v=>String(v??'').normalize('NFKC').replace(/\s+/g,' ').trim().toLowerCase();
+const phoneKey=v=>String(v??'').replace(/\D/g,'');
+const emptyAnswer=v=>v==null||v===''||v===false||(Array.isArray(v)&&!v.length);
+function answerKey(field,value) {
+ if(field.type==='file'||emptyAnswer(value)||(typeof value==='string'&&!value.trim()))return '';
+ if(field.type==='number'&&Number.isFinite(Number(value)))return String(Number(value));
+ return Array.isArray(value)?value.map(clean).sort().join('\u001f'):clean(value);
+}
+function attendeeIdentity(attendee,fields=[],custom=false) {
+ const answers=attendee.registration_answers||{};
+ let name=attendee.name,email=attendee.email,phone=attendee.phone,used=[];
+ if(custom){
+  const pick=type=>fields.find(f=>f.type===type&&answerKey(f,answers[f.id]));
+  const picked=[pick('name'),pick('email'),pick('tel')];
+  [name,email,phone]=picked.map(f=>f?answers[f.id]:'');used=picked.filter(Boolean).map(f=>f.id);
+ }
+ const n=clean(name),e=clean(email),p=phoneKey(phone);
+ if(!n&&!e&&!p)return null;
+ const label=String(name||email||phone||'').trim().replace(/\s+/g,' ');
+ if(n)return {key:JSON.stringify([n,e,p]),label};
+ const rest=fields.filter(f=>!used.includes(f.id)).map(f=>[f.id,answerKey(f,answers[f.id])]).filter(([,v])=>v).sort(([a],[b])=>a.localeCompare(b));
+ return {key:JSON.stringify([n,e,p,rest]),label};
+}
 export function attendeePayload(items,people,config,udyamRecords={},udyamEnabled=false,udyamPolicy={},student=null,couponApplied=false) {
- const attachments=[];
+ const attachments=[],identities=new Map();
  const bookedItems=items.map(item=>({ticket_type_id:item.id,qty:item.qty,form_version:item.type?.registrationForm?.version,attendees:Array.from({length:item.qty},(_,index)=>{
   const key=item.id+'_'+index,p=people[key]||{},answers=p.answers||{},files=p.files||{};
   const originalConfig=item.type?.registrationForm?.config??config;
@@ -22,9 +47,13 @@ export function attendeePayload(items,people,config,udyamRecords={},udyamEnabled
   const required=allowUdyam&&udyamRequired(originalConfig,answers);
   if(required&&!udyam?.number?.trim())throw new Error(`${item.type.name} · Attendee ${index+1}: Enter your Udyam Registration Number.`);
   if(udyamEnabled&&udyamPolicy.certificate_required&&udyam?.number){
-   const error=certificateError(udyam.certificate);
-   if(error)throw new Error(`${item.type.name} · Attendee ${index+1}: ${error}`);
-   attachments.push({name:'attendee_file_'+key+'_f_udyam_certificate',file:udyam.certificate});
+   if(udyam.certificate_id){/* uploaded separately — the booking sends only the reference */}
+   else if(udyam.uploading)throw new Error(`${item.type.name} · Attendee ${index+1}: Certificate is still uploading. Please wait a moment, then tap Pay.`);
+   else{
+    const error=certificateError(udyam.certificate);
+    if(error)throw new Error(`${item.type.name} · Attendee ${index+1}: ${error}`);
+    attachments.push({name:'attendee_file_'+key+'_f_udyam_certificate',file:udyam.certificate});
+   }
   }
   const studentPass=student?.eligible?.has(item.id);
   const collegeName=String(p.college_name||'').trim(),studentId=String(p.student_id||'').trim();
@@ -33,14 +62,21 @@ export function attendeePayload(items,people,config,udyamRecords={},udyamEnabled
   // Retain required questions in the payload so server-side form validation
   // enforces the pass requirement as well as the separate discount checks.
   if(required)registrationAnswers.f_udyam_number=udyam.number;
-  return {...(studentPass?{college_name:collegeName,student_id:studentId}:{}),...(udyam?.number?{udyam_number:udyam.number}:{}),...(ownConfig?.attendee_mode==='fields'?{}:{name:(p.name||'').trim(),email:(p.email||'').trim(),phone:(p.phone||'').trim()}),registration_answers:registrationAnswers};
+  const attendee={...(studentPass?{college_name:collegeName,student_id:studentId}:{}),...(udyam?.number?{udyam_number:udyam.number}:{}),...(udyam?.certificate_id?{udyam_certificate_id:udyam.certificate_id}:{}),...(ownConfig?.attendee_mode==='fields'?{}:{name:(p.name||'').trim(),email:(p.email||'').trim(),phone:(p.phone||'').trim()}),registration_answers:registrationAnswers};
+  const identity=attendeeIdentity(attendee,fields,ownConfig?.attendee_mode==='fields');
+  if(identity){
+   const where=`${item.type?.name||'Ticket'} · Attendee ${index+1}`,first=identities.get(identity.key);
+   if(first)throw new Error(`${where} repeats ${first.where}${first.label?` (${first.label})`:''}. Each ticket needs a different attendee. Enter that person's correct details.`);
+   identities.set(identity.key,{where,label:identity.label});
+  }
+  return attendee;
  })}));
  return {items:bookedItems,attachments};
 }
 export default function CheckoutAttendees({items,people,onChange,config,disabled,saved,udyam,couponApplied=false,student=null}) {
  if(!udyam?.enabled&&!saved?.length&&items.every(item=>{const c=item.type?.registrationForm?.config??config;return !student?.eligible?.has(item.id)&&c?.attendee_mode==='fields'&&(!c.enabled||!c.fields.length);}))return null;
  return <section className="checkout-attendees" aria-labelledby="attendees-heading">
-  <div className="checkout-section-title"><span>01</span><div><h2 id="attendees-heading">Who is each ticket for?</h2><p>Complete the registration fields for each selected pass.</p></div></div>
+  <div className="checkout-section-title"><span>01</span><div><h2 id="attendees-heading">Who is each ticket for?</h2><p>Complete the registration fields for each selected pass.{!saved?.length&&items.reduce((n,item)=>n+item.qty,0)>1&&' Each ticket needs a different attendee — people can share an email or phone number, but not identical details.'}</p></div></div>
   {saved?.length?saved.map(p=><article className="checkout-person" key={p.id}><h3>{p.name||`Attendee ${p.position+1}`}</h3><p>{p.type_name} · Ticket {p.position+1}</p>{p.email&&<p>{p.email}</p>}{p.phone&&<p>{p.phone}</p>}<AttendeeAnswers answers={p.answers}/></article>):items.flatMap(item=>Array.from({length:item.qty},(_,index)=>{
    const key=item.id+'_'+index,p=people[key]||{},ticketConfig=registrationConfig(item.type?.registrationForm?.config??config,udyam?.enabled||couponApplied);
    if(!udyam?.enabled&&ticketConfig?.attendee_mode==='fields'&&(!ticketConfig.enabled||!ticketConfig.fields.length)&&!student?.eligible?.has(item.id))return null;

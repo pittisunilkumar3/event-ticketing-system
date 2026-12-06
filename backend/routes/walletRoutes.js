@@ -11,3 +11,4 @@ router.get('/withdrawals',asyncHandler(async(req,res)=>res.json({success:true,da
 router.post('/withdrawals',asyncHandler(async(req,res)=>res.status(201).json({success:true,data:await withdrawals.request(req.body,req.admin.id)})));
 router.post('/withdrawals/:id/cancel',asyncHandler(async(req,res)=>res.json({success:true,data:await withdrawals.review(req.params.id,{action:'cancel'},req.admin.id,req.organization.id)})));
 module.exports = router;
+

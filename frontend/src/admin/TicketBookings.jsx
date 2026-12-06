@@ -2,7 +2,7 @@ import {useEffect,useState} from 'react';
 import {Link,useSearchParams} from 'react-router-dom';
 import api from '../api/client';
 import {Alert,Spinner} from '../components/ui';
-import {formatDateTime,StatusBadge} from '../utils/format';
+import {formatBookingDateTime,formatDateTime,StatusBadge} from '../utils/format';
 import IssuedTicketPreview from './IssuedTicketPreview';
 import './orderDetails.css';
 import './ticketBookings.css';
@@ -14,7 +14,7 @@ export function TicketRows({tickets,onPreview,previewLoading}) {
   <td><code>{ticket.ticket_code}</code></td>
   <td><strong>{ticket.type_name}</strong><span>{ticket.event_title}</span></td>
   <td><Link to={'/admin/orders/'+ticket.order_id}>{ticket.booking_ref}</Link><span><StatusBadge status={ticket.order_status}/></span></td>
-  <td><StatusBadge status={ticket.ticket_status}/>{ticket.checked_in_at&&<span>{formatDateTime(ticket.checked_in_at)}</span>}</td>
+  <td><StatusBadge status={ticket.ticket_status}/>{ticket.checked_in_at&&<span>{formatBookingDateTime(ticket.checked_in_at)}</span>}</td>
   <td>{formatDateTime(ticket.booked_at)}</td>
   <td><button type="button" onClick={()=>onPreview(ticket)} disabled={!!previewLoading} aria-label={'View ticket for '+(ticket.attendee_name||ticket.ticket_code)}>{previewLoading===ticket.id?'Opening…':'View ticket'}</button></td>
  </tr>)}</tbody></table></div>;

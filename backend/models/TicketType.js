@@ -9,11 +9,11 @@ const TicketType = {
     }
     return tt;
   },
-  async create({ event_id, name, description, price, quantity, sales_start, sales_end, template_id, email_template_id=null, submission_url=null, guidelines_url=null, is_active = true, min_per_order = 1, max_per_order = 10, sort_order = 0, udyam_discount_minor = null, offer_price = null }) {
+  async create({ event_id, name, description, price, quantity, sales_start, sales_end, template_id, email_template_id=null, submission_url=null, guidelines_url=null, is_active = true, min_per_order = 1, max_per_order = 10, sort_order = 0, udyam_discount_minor = null, offer_price = null, price_label = null }) {
     const [result] = await db.query(
-      `INSERT INTO ticket_types (event_id, name, description, price, quantity, sales_start, sales_end, template_id, email_template_id, submission_url, guidelines_url, is_active, min_per_order, max_per_order, sort_order, udyam_discount_minor, offer_price)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      [event_id, name, description || null, price, quantity, sales_start || null, sales_end || null, template_id || null, email_template_id, submission_url, guidelines_url, is_active, min_per_order, max_per_order, sort_order, udyam_discount_minor, offer_price]
+      `INSERT INTO ticket_types (event_id, name, description, price, quantity, sales_start, sales_end, template_id, email_template_id, submission_url, guidelines_url, is_active, min_per_order, max_per_order, sort_order, udyam_discount_minor, offer_price, price_label)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [event_id, name, description || null, price, quantity, sales_start || null, sales_end || null, template_id || null, email_template_id, submission_url, guidelines_url, is_active, min_per_order, max_per_order, sort_order, udyam_discount_minor, offer_price, price_label]
     );
     return this.findById(result.insertId);
   },
@@ -29,7 +29,7 @@ const TicketType = {
   },
 
   async update(id, fields) {
-    const allowed = ['name', 'description', 'price', 'quantity', 'sales_start', 'sales_end', 'template_id','email_template_id','submission_url','guidelines_url','is_active','min_per_order','max_per_order','sort_order','udyam_discount_minor','offer_price'];
+    const allowed = ['name', 'description', 'price', 'quantity', 'sales_start', 'sales_end', 'template_id','email_template_id','submission_url','guidelines_url','is_active','min_per_order','max_per_order','sort_order','udyam_discount_minor','offer_price','price_label'];
     const sets = [];
     const params = [];
     for (const key of allowed) {

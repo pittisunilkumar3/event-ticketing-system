@@ -39,7 +39,8 @@ const db=require('../config/db'),{migrateTenant,migratePlatform,sqlName}=require
  const booking=await req(a.path+'/orders','POST',multipart(),null,201);
  assert.equal(booking.registration,undefined);
  const detail=await req(a.path+'/admin/orders/'+booking.order.id,'GET',null,a.token);assert.equal(detail.attendees[0].answers.find(f=>f.id==='f_company').value,'Example Company');assert.equal(detail.attendees[0].answers.find(f=>f.id==='f_document').value.name,'support.pdf');
- const publicBooking=await req(a.path+'/bookings/'+booking.order.booking_ref);assert.equal(publicBooking.registration,undefined);assert.equal(publicBooking.order.registration_answers,undefined);
+ await req(a.path+'/bookings/'+booking.order.booking_ref,'GET',null,null,401);
+ const publicResponse=await fetch(base+a.path+'/bookings/'+booking.order.booking_ref,{headers:{'x-booking-access':booking.booking_access_token}});assert.equal(publicResponse.status,200);const publicBooking=(await publicResponse.json()).data;assert.equal(publicBooking.registration,undefined);assert.equal(publicBooking.order.registration_answers,undefined);assert.equal(publicBooking.order.checkout_request_hash,undefined);
  const filePath=a.path+'/admin/orders/'+booking.order.id+'/attendees/'+detail.attendees[0].id+'/files/f_document';await req(filePath,'GET',null,null,401);await req(filePath,'GET',null,b.token,403);
  const file=await fetch(base+filePath,{headers:{Authorization:'Bearer '+a.token}});assert.equal(file.status,200);assert.equal(file.headers.get('content-type'),'application/pdf');assert.match(file.headers.get('content-disposition'),/attachment/);assert.equal(await file.text(),'%PDF-1.7\nfixture');
  const responses=await req(path+'/responses','GET',null,a.token);assert.equal(responses.total,1);

@@ -2,7 +2,7 @@ import { useEffect, useState, useCallback } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import api from '../api/client';
 import { Spinner, Alert } from '../components/ui';
-import { formatDateTime, formatCurrency, StatusBadge } from '../utils/format';
+import {formatBookingDateTime, formatDateTime, formatCurrency, StatusBadge } from '../utils/format';
 import TicketBookings from './TicketBookings';
 
 export default function Orders() {
@@ -24,6 +24,41 @@ function OrdersList() {
   const [status, setStatus] = useState('');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const [rowBusy, setRowBusy] = useState('');
+  const [rowMsg, setRowMsg] = useState({});
+  const [filesFor, setFilesFor] = useState(null);
+  const [filesData, setFilesData] = useState(null);
+  const [filesErr, setFilesErr] = useState('');
+  const [filesBusy, setFilesBusy] = useState('');
+
+  const openFiles = async (o) => {
+    setFilesFor(o); setFilesData(null); setFilesErr('');
+    try { const r = await api.get(`/admin/orders/${o.id}/files`); setFilesData(r.data.data); }
+    catch (e) { setFilesErr(e.response?.data?.message || 'Failed to load files'); }
+  };
+  const grab = async (url, name, justView) => {
+    setFilesBusy(url);
+    try {
+      const r = await api.get(url, { responseType: 'blob' });
+      const u = URL.createObjectURL(r.data);
+      if (justView) { window.open(u, '_blank'); setTimeout(() => URL.revokeObjectURL(u), 120000); }
+      else { const a = document.createElement('a'); a.href = u; a.download = name; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(u), 60000); }
+    } catch { alert('Could not open this file. Please try again.'); }
+    finally { setFilesBusy(''); }
+  };
+
+  const resendEmail = async (o) => {
+    setRowBusy('mail' + o.id); setRowMsg(m => ({ ...m, [o.id]: '' }));
+    try { const r = await api.post(`/admin/orders/${o.id}/resend-confirmation`); setRowMsg(m => ({ ...m, [o.id]: '\u2713 ' + r.data.message })); }
+    catch (e) { setRowMsg(m => ({ ...m, [o.id]: '\u2717 ' + (e.response?.data?.message || 'Failed to send') })); }
+    finally { setRowBusy(''); }
+  };
+  const sendPayLink = async (o) => {
+    setRowBusy('pay' + o.id); setRowMsg(m => ({ ...m, [o.id]: '' }));
+    try { const r = await api.post(`/admin/orders/${o.id}/resend-payment-link`); setRowMsg(m => ({ ...m, [o.id]: '\u2713 ' + r.data.message })); }
+    catch (e) { setRowMsg(m => ({ ...m, [o.id]: '\u2717 ' + (e.response?.data?.message || 'Failed to send') })); }
+    finally { setRowBusy(''); }
+  };
 
   const load = useCallback(async (signal) => {
     try {
@@ -104,6 +139,7 @@ function OrdersList() {
                 <th className="px-3 py-3">Total</th>
                 <th className="px-3 py-3">Date</th>
                 <th className="px-5 py-3 text-right">Status</th>
+                <th className="px-5 py-3">Actions</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
@@ -121,15 +157,88 @@ function OrdersList() {
                   <td className="max-w-[180px] truncate px-3 py-3 text-slate-600">{o.event_title}</td>
                   <td className="px-3 py-3 text-slate-600">{o.ticket_count}</td>
                   <td className="px-3 py-3 font-bold">{formatCurrency(o.total_amount,o.currency)}</td>
-                  <td className="px-3 py-3 text-xs text-slate-500">{formatDateTime(o.created_at)}</td>
+                  <td className="px-3 py-3 text-xs text-slate-500">{formatBookingDateTime(o.created_at)}</td>
                   <td className="px-5 py-3 text-right">
                     <StatusBadge status={o.status} />
                     {separated&&['mock','razorpay_test'].includes(o.payment_method)&&<p className="mt-1 text-xs text-slate-500">{o.payment_method==='mock'?'Demo booking':'Test payment'}</p>}
+                  </td>
+                  <td className="px-5 py-3">
+                    <div className="flex flex-col items-start gap-1.5">
+                      <button type="button" onClick={() => openFiles(o)} className="text-xs font-semibold text-slate-700 hover:underline">Files</button>
+                      {o.status==='paid'&&<button type="button" disabled={rowBusy==='mail'+o.id} onClick={() => resendEmail(o)} className="text-xs font-semibold text-orange-700 hover:underline disabled:opacity-50">{rowBusy==='mail'+o.id?'Sending\u2026':'Resend email'}</button>}
+                      {o.status==='pending'&&/^razorpay/.test(o.payment_method||'')&&<button type="button" disabled={rowBusy==='pay'+o.id} onClick={() => sendPayLink(o)} className="text-xs font-semibold text-orange-700 hover:underline disabled:opacity-50">{rowBusy==='pay'+o.id?'Sending\u2026':'Resend payment link'}</button>}
+                      {rowMsg[o.id]&&<p className={"max-w-[220px] text-xs " + (rowMsg[o.id].startsWith('\u2713')?'text-emerald-700':'text-red-600')}>{rowMsg[o.id]}</p>}
+                    </div>
                   </td>
                 </tr>
               ))}
             </tbody>
           </table>
+        </div>
+      )}
+
+      {filesFor && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4" onClick={() => setFilesFor(null)}>
+          <div className="max-h-[85vh] w-full max-w-lg overflow-y-auto rounded-2xl bg-white p-6 shadow-xl" onClick={e => e.stopPropagation()}>
+            <div className="flex items-start justify-between gap-4">
+              <div><h2 className="text-lg font-bold text-slate-900">Files · {filesFor.booking_ref}</h2><p className="text-sm text-slate-500">{filesFor.customer_name} · {filesFor.event_title}</p></div>
+              <button type="button" onClick={() => setFilesFor(null)} className="text-slate-400 hover:text-slate-600" aria-label="Close">✕</button>
+            </div>
+            {filesErr && <p className="mt-4 text-sm text-red-600">{filesErr}</p>}
+            {!filesData && !filesErr && <p className="mt-4 text-sm text-slate-500">Loading files…</p>}
+            {filesData && (
+              <div className="mt-4 space-y-5">
+                <section>
+                  <h3 className="text-xs font-bold uppercase tracking-wide text-slate-400">Ticket PDFs</h3>
+                  {filesData.tickets.length === 0 ? <p className="mt-2 text-sm text-slate-500">No tickets issued yet.</p> : (
+                    <ul className="mt-2 space-y-2">
+                      {filesData.tickets.map(t => (
+                        <li key={t.id} className="flex items-center justify-between gap-3 rounded-xl border border-slate-200 px-4 py-3">
+                          <div><p className="font-mono text-xs font-bold text-slate-800">{t.ticket_code}</p><p className="text-xs text-slate-500">{t.attendee_name || '—'}</p></div>
+                          <div className="flex shrink-0 gap-3">
+                            <button type="button" disabled={filesBusy===t.pdf_url} className="text-xs font-semibold text-orange-700 hover:underline disabled:opacity-50" onClick={() => grab(t.pdf_url, 'ticket-' + t.ticket_code + '.pdf', true)}>{filesBusy===t.pdf_url?'Preparing…':'View'}</button>
+                            <button type="button" disabled={filesBusy===t.pdf_url} className="text-xs font-semibold text-orange-700 hover:underline disabled:opacity-50" onClick={() => grab(t.pdf_url, 'ticket-' + t.ticket_code + '.pdf')}>Download</button>
+                          </div>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </section>
+                <section>
+                  <h3 className="text-xs font-bold uppercase tracking-wide text-slate-400">Booking attachments</h3>
+                  {filesData.orderFiles.length === 0 ? <p className="mt-2 text-sm text-slate-500">No uploaded files on this booking.</p> : (
+                    <ul className="mt-2 space-y-2">
+                      {filesData.orderFiles.map((f, i) => (
+                        <li key={i} className="flex items-center justify-between gap-3 rounded-xl border border-slate-200 px-4 py-3">
+                          <div><p className="text-sm font-medium text-slate-800">{f.file_name}</p><p className="text-xs text-slate-500">{f.label} · {Math.max(1, Math.ceil(f.size/1024))} KB</p></div>
+                          <div className="flex shrink-0 gap-3">
+                            <button type="button" disabled={filesBusy===f.url} className="text-xs font-semibold text-orange-700 hover:underline disabled:opacity-50" onClick={() => grab(f.url, f.file_name, true)}>View</button>
+                            <button type="button" disabled={filesBusy===f.url} className="text-xs font-semibold text-orange-700 hover:underline disabled:opacity-50" onClick={() => grab(f.url, f.file_name)}>Download</button>
+                          </div>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </section>
+                <section>
+                  <h3 className="text-xs font-bold uppercase tracking-wide text-slate-400">Attendee attachments</h3>
+                  {filesData.attendeeFiles.length === 0 ? <p className="mt-2 text-sm text-slate-500">No attendee uploads on this booking.</p> : (
+                    <ul className="mt-2 space-y-2">
+                      {filesData.attendeeFiles.map((f, i) => (
+                        <li key={i} className="flex items-center justify-between gap-3 rounded-xl border border-slate-200 px-4 py-3">
+                          <div><p className="text-sm font-medium text-slate-800">{f.file_name}</p><p className="text-xs text-slate-500">{f.attendee_name} · {f.label} · {Math.max(1, Math.ceil(f.size/1024))} KB</p></div>
+                          <div className="flex shrink-0 gap-3">
+                            <button type="button" disabled={filesBusy===f.url} className="text-xs font-semibold text-orange-700 hover:underline disabled:opacity-50" onClick={() => grab(f.url, f.file_name, true)}>View</button>
+                            <button type="button" disabled={filesBusy===f.url} className="text-xs font-semibold text-orange-700 hover:underline disabled:opacity-50" onClick={() => grab(f.url, f.file_name)}>Download</button>
+                          </div>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </section>
+              </div>
+            )}
+          </div>
         </div>
       )}
 

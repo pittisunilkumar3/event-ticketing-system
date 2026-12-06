@@ -4,6 +4,7 @@ import { BrowserRouter, Routes, Route, useLocation } from 'react-router-dom';
 import { SiteSettingsProvider } from './settings/SiteSettingsContext';
 import Navbar from './components/Navbar';
 import Footer from './components/Footer';
+import InAppBrowserWarning from './components/InAppBrowserWarning';
 
 import './pages/customer.css';
 import './pages/landing.css';
@@ -42,6 +43,7 @@ export default function App() {
       <SiteSettingsProvider>
       <ScrollToTop />
       <div className="flex min-h-screen flex-col">
+        <InAppBrowserWarning />
         <Suspense fallback={openingPage}><Routes>
           <Route path="/signup" element={<Signup/>}/>
           <Route path="/superadmin/*" element={<Platform/>}/>

@@ -31,9 +31,10 @@ async function migratePlatform() {
     await connection.query(await fs.readFile(path.join(__dirname, 'migrations/001_platform.sql'), 'utf8'));
 
     await connection.query("INSERT IGNORE INTO organizations(name,slug,db_name,owner_email,status,is_legacy) VALUES ('Existing workspace','legacy',?,'','active',TRUE)", [db.database]);
-    await connection.query(await fs.readFile(path.join(__dirname, 'migrations/002_platform_mail.sql'), 'utf8'));
-    await connection.query(await fs.readFile(path.join(__dirname, 'migrations/003_booking_payments.sql'), 'utf8'));
-    await connection.query(await fs.readFile(path.join(__dirname, 'migrations/004_payouts.sql'), 'utf8'));
+    // Every later platform migration is idempotent and applied in filename order.
+    const directory = path.join(__dirname, 'migrations');
+    for (const file of (await fs.readdir(directory)).filter(f => /^\d+_.*\.sql$/.test(f) && f !== '001_platform.sql').sort())
+      await connection.query(await fs.readFile(path.join(directory, file), 'utf8'));
     await require('./platformMail').initialize(connection);
     await require('./website').initialize(connection);
     const [[count]] = await connection.query('SELECT COUNT(*) n FROM event_packages');

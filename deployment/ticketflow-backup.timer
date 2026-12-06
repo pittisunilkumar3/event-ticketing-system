@@ -1,0 +1,12 @@
+[Unit]
+Description=Hourly TicketFlow backup
+
+[Timer]
+OnCalendar=hourly
+RandomizedDelaySec=300
+AccuracySec=1min
+# Run a missed backup at boot/after downtime.
+Persistent=true
+
+[Install]
+WantedBy=timers.target

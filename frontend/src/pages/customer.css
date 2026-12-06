@@ -147,7 +147,7 @@
 .login-back-link { color: #747e68; }
 .login-links a:hover { color: #b64e27; }
 .login-links a:focus-visible { outline: 2px solid #708059; outline-offset: 4px; }
-.tf-site-brand > span:last-child { max-width: 230px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tf-site-brand > span:last-child { white-space: nowrap; }
 .tf-site-nav a[aria-current=page] { color: #b8532d; }
 @media (max-width: 1050px) {
   .customer-container { width: calc(100% - 56px); }
@@ -227,3 +227,9 @@
 
 .site-opening { min-height:100vh; display:grid; place-content:center; gap:16px; padding:32px 24px; background:#f9faf5; color:#242822; text-align:center; font-size:16px; }
 .site-opening button { padding:12px 20px; border:1px solid #cfd2c7; border-radius:8px; }
+
+/* In-app browser warning (Instagram/Facebook WebViews abort uploads and payments) */
+.iab-warning{background:#fff7ed;border:1px solid #fdba74;border-left:4px solid #ea580c;color:#7c2d12;padding:12px 16px;margin:0;font-size:14px;line-height:1.55}
+.iab-warning p{margin:0 0 8px}
+.iab-warning p:last-child{margin-bottom:0}
+.iab-warning-open{display:inline-block;background:#ea580c;color:#fff !important;font-weight:700;padding:9px 16px;border-radius:8px;text-decoration:none !important;margin-top:4px}

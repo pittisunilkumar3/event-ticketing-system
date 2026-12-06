@@ -9,7 +9,7 @@ export default function Navbar() {
   return (
     <header className={`tf-site-header ${site.is_organizer ? 'organizer-site-header' : ''} no-print sticky top-0 z-50 border-b ${pathname !== '/' ? 'tf-browse-header' : ''}`}>
       <div className="mx-auto flex items-center justify-between">
-        <Link to="/" className="tf-site-brand" aria-label={`${site.company_name} home`}><span className={site.is_organizer && site.logo ? 'tf-organizer-logo' : undefined}>{site.logo ? <img src={site.logo} alt="" className="h-[22px] w-[22px] object-contain"/> : <Icon name="ticket" size={22}/>}</span><span>{site.company_name}</span></Link>
+        <Link to="/" className="tf-site-brand" aria-label="CINICA Creators Council home"><span className={site.is_organizer ? 'tf-organizer-logo' : undefined}><img src="/uploads/cinica-logo.png" alt="CINICA" className="h-[22px] w-[22px] object-contain"/></span><span>{site.is_organizer ? 'CINICA Creators Council' : site.company_name}</span></Link>
         <nav className="tf-site-nav" aria-label="Main navigation">
           {pathname === '/' && !site.is_organizer ? <>
             <a className="tf-nav-detail" href="#features">Features</a>

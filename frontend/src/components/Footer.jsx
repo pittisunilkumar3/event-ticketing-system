@@ -26,16 +26,16 @@ export default function Footer() {
       <div className={`mx-auto grid max-w-6xl gap-10 px-4 py-14 ${pages.length ? 'sm:grid-cols-3' : 'sm:grid-cols-2'}`}>
         <div>
           <div className="flex items-center gap-2.5">
-            <span className={site.is_organizer && site.logo ? "flex h-9 w-9 items-center justify-center" : "flex h-9 w-9 items-center justify-center rounded-xl border border-orange-400/30 bg-orange-400/10 text-orange-400"}>
-              {site.logo ? <img src={site.logo} alt="" className="h-9 w-9 object-contain"/> : <Icon name="ticket"/>}
+            <span className="flex h-9 w-9 items-center justify-center">
+              <img src="/uploads/cinica-logo.png" alt="CINICA" className="h-9 w-9 object-contain"/>
             </span>
             <span className="font-display text-lg font-extrabold text-white">
-              {site.company_name}
+              {site.is_organizer ? 'CINICA Creators Council' : site.company_name}
             </span>
           </div>
-          <p className="mt-3 max-w-xs text-sm leading-relaxed text-slate-500">
+          {!site.is_organizer && <p className="mt-3 max-w-xs text-sm leading-relaxed text-slate-500">
             {site.description}
-          </p>
+          </p>}
           <div className="mt-4 space-y-2 text-sm text-slate-400">
             {site.support_email && <p><a href={'mailto:'+site.support_email}>{site.support_email}</a></p>}
             {site.phone && <p><a href={'tel:'+site.phone.replace(/[^+0-9]/g,'')}>{site.phone}</a></p>}

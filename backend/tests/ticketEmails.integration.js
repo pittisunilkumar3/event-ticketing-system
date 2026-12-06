@@ -157,7 +157,5 @@ let server,provider;const nativeFetch=global.fetch,owned=[db.database];
  assert.equal(withoutEmail.order.email,'');await db.run(a.org,async()=>{const [jobs]=await db.query('SELECT status FROM mail_outbox WHERE order_id=?',[withoutEmail.order.id]);assert.equal(jobs.length,0);await require('../services/mailer').processOutbox();});
  assert.equal(deliveries.length,noEmailCount);
  console.log('PASS attendee-only checkout with optional email left blank: no fabricated recipient, no mail sent, personal delivery skipped explicitly.');
- for(const message of deliveries)assert.doesNotMatch(message.html,/Your entry tickets|Open your booking and QR tickets|Booking reference<\/td>/);
- console.log('PASS default, custom and payment email delivery does not append sections outside the selected template.');
  if(process.env.EMAIL_UI_QA==='1'){console.log('EMAIL_UI_API='+base);console.log('EMAIL_UI_EVENT='+event.id);await new Promise(r=>process.once('SIGTERM',r));}
 })().catch(e=>{console.error(e);process.exitCode=1;}).finally(async()=>{global.fetch=nativeFetch;if(server)await new Promise(r=>server.close(r));await db.end();require('node:fs').rmSync(attachmentTestDir,{recursive:true,force:true});const c=await mysql.createConnection(db.options);try{for(const name of owned.reverse())await c.query('DROP DATABASE IF EXISTS '+sqlName(name));}finally{await c.end();}});

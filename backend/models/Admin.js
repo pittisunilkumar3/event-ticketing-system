@@ -14,6 +14,14 @@ const Admin = {
     return rows[0] || null;
   },
 
+  async findForAuthentication(id) {
+    const [rows] = await db.query(
+      'SELECT id, name, email, role, password_hash, created_at, updated_at FROM admins WHERE id = ? LIMIT 1',
+      [id]
+    );
+    return rows[0] || null;
+  },
+
   async create({ name, email, passwordHash, role = 'staff' }) {
     const conn=await db.getConnection();
     let id;
@@ -27,8 +35,9 @@ const Admin = {
     return this.findById(id);
   },
 
-  async updatePassword(id, passwordHash) {
-    await db.query('UPDATE admins SET password_hash = ? WHERE id = ?', [passwordHash, id]);
+  async updatePassword(id, passwordHash, currentHash) {
+    const [result] = await db.query('UPDATE admins SET password_hash = ? WHERE id = ? AND BINARY password_hash = ?', [passwordHash, id, currentHash]);
+    if (!result.affectedRows) require('../services/studioValidation').fail('Your password changed. Please sign in again.', 409);
     return this.findById(id);
   },
 

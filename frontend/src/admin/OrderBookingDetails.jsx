@@ -3,7 +3,7 @@ import {useState} from 'react';
 import {Link} from 'react-router-dom';
 import Icon from '../components/Icon';
 import AttendeeAnswers from '../components/AttendeeAnswers';
-import {formatDateTime,formatCurrency,StatusBadge} from '../utils/format';
+import {formatBookingDateTime,formatDateTime,formatCurrency,StatusBadge} from '../utils/format';
 import IssuedTicketPreview from './IssuedTicketPreview';
 import '../pages/checkoutAttendees.css';
 import './orderDetails.css';
@@ -19,14 +19,14 @@ export default function OrderBookingDetails({data,notice,actionLoading,onAction,
  const voided=['cancelled','refunded'].includes(order.status);
  return <div className="booking-detail">
   <Link className="booking-back" to={demo&&data.separate_test_bookings?'/admin/orders?booking_group=test':'/admin/orders'}>← All orders</Link>
-  <header className="booking-heading"><div><span className="booking-eyebrow">BOOKING DETAILS</span><h1>{order.booking_ref}</h1><p>Booked {formatDateTime(order.created_at)}</p></div><StatusBadge status={order.status}/></header>
+  <header className="booking-heading"><div><span className="booking-eyebrow">BOOKING DETAILS</span><h1>{order.booking_ref}</h1><p>Booked {formatBookingDateTime(order.created_at)}</p></div><StatusBadge status={order.status}/></header>
   {notice&&<p className="booking-notice" role="status">{notice}</p>}
   {demo&&<p className="booking-demo"><Icon name="ticket" size={18}/><span><strong>{order.payment_method==='mock'?'Demo booking':'Test payment'}</strong> · No real payment was collected.</span></p>}
   {data.payment&&<p className="booking-notice">Razorpay · {data.payment.mode} · {data.payment.status.replaceAll('_',' ')}{order.status==='pending'&&' · Unpaid reservations expire after 15 minutes.'}</p>}
   <section className="booking-overview" aria-label="Booking summary">
    <div className="booking-event"><span className="booking-eyebrow">EVENT</span><h2>{order.event_title}</h2><p><Icon name="calendar" size={16}/>{formatDateTime(order.event_start)}</p><p><Icon name="pin" size={16}/>{[order.venue,order.city].filter(Boolean).join(', ')||'Venue to be confirmed'}</p></div>
    <TaxBreakdown value={order.tax_snapshot} currency={order.currency}/>
-   <div className="booking-totals">{order.coupon_code&&<><div><span>Subtotal</span><strong>{formatCurrency(order.subtotal_amount,order.currency)}</strong></div><div><span>Discount · {order.coupon_code}</span><strong>−{formatCurrency(order.discount_amount,order.currency)}</strong></div></>}<div><span>Booking total</span><strong>{formatCurrency(order.total_amount,order.currency)}</strong></div><div><span>Tickets issued</span><strong>{tickets.length.toString().padStart(2,'0')}</strong></div></div>
+   <div className="booking-totals">{Number(order.discount_amount)>0&&<><div><span>Subtotal</span><strong>{formatCurrency(order.subtotal_amount,order.currency)}</strong></div><div><span>{order.coupon_code?'Discount · '+order.coupon_code:'Udyam discount'}</span><strong>−{formatCurrency(order.discount_amount,order.currency)}</strong></div></>}<div><span>Booking total</span><strong>{formatCurrency(order.total_amount,order.currency)}</strong></div><div><span>Tickets issued</span><strong>{tickets.length.toString().padStart(2,'0')}</strong></div></div>
    <div className="booking-contact"><span className="booking-eyebrow">CONTACT DETAILS</span><strong>{order.customer_name}</strong>{order.email&&<span>{order.email}</span>}{order.phone&&<span>{order.phone}</span>}</div>
   </section>
   {data.registration&&<section className="booking-registration"><h2>{data.registration.form.config.title}</h2><AttendeeAnswers answers={data.registration.answers} onDownload={answer=>onDownload(answer)}/></section>}

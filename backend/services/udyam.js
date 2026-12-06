@@ -123,4 +123,27 @@ function saveAnswers(attendees,quote) {
     person.answers.push({id:'f_udyam_number',type:'text',label:'Udyam number (self-declared)',value:accepted.number});
   }
 }
-module.exports={normalize,publicConfig,settings,saveSettings,numbersFor,checkAvailable,reserve,calculate,saveAnswers,attendeeForm};
+// Late-capture recovery. Numbers an unpaid hold released are rebuilt from what it recorded
+// (accepted discounts and the saved Udyam answers) and reclaimed only if nobody else took them.
+function entriesForOrder(order,attendees) {
+  const raw=order.coupon_breakdown,breakdown=typeof raw==='string'?JSON.parse(raw):raw;
+  const found=new Map();
+  const add=(ticket_type_id,position,value)=>{
+    const number=typeof value==='string'?value.trim().toUpperCase():'';
+    if(/^UDYAM-[A-Z]{2}-\d{2}-\d{7}$/.test(number))found.set(ticket_type_id+':'+position,{ticket_type_id,position,number});
+  };
+  for(const accepted of breakdown?.udyam?.attendees||[])add(Number(accepted.ticket_type_id),Number(accepted.position),accepted.number);
+  for(const person of attendees)add(person.ticket_type_id,person.position,(person.answers||[]).find(a=>a.id==='f_udyam_number')?.value);
+  return [...found.values()];
+}
+async function reacquire(conn,eventId,orderId,entries) {
+  if(!entries.length)return null;
+  const conflict={code:'udyam_claim_conflict',message:'A Udyam number from this booking has since been claimed by another booking for this event.'};
+  const [used]=await conn.query('SELECT udyam_number,order_id FROM event_udyam_registrations WHERE event_id=? AND udyam_number IN (?)',[eventId,entries.map(e=>e.number)]);
+  if(used.some(row=>row.order_id!==orderId))return conflict;
+  const held=new Set(used.map(row=>row.udyam_number));
+  try{await reserve(conn,eventId,orderId,entries.filter(e=>!held.has(e.number)));}
+  catch(e){if(e.statusCode===409)return conflict;throw e;}
+  return null;
+}
+module.exports={normalize,publicConfig,settings,saveSettings,numbersFor,checkAvailable,reserve,calculate,saveAnswers,attendeeForm,entriesForOrder,reacquire};

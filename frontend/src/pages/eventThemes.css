@@ -20,7 +20,7 @@
 .event-theme-cinema .event-pass.is-selected { box-shadow:inset 0 0 0 1px #e0c27a; }
 .event-theme-cinema .event-stage-art::before { border-color:#c8a357; }
 .event-theme-poster .event-stage { display:flex; flex-direction:column; background:#f6e3cf; min-height:0; }
-.event-theme-poster .event-stage-image { position:static; display:block; width:100%; height:auto; max-height:none; object-fit:contain; }
+.event-theme-poster .event-stage-image { position:static; display:block; width:min(100% - 64px,1156px); height:auto; max-height:none; object-fit:contain; margin-inline:auto; }
 .event-theme-poster .event-stage-shade { display:none; }
 .event-theme-poster .event-stage-content { padding-top:28px; padding-bottom:38px; width:100%; }
 .event-theme-poster .event-stage-bottom { margin-top:26px; }

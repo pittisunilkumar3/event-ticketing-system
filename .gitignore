@@ -32,3 +32,10 @@ backend/private/
 
 # Generated shared ticket PDF renderer (built by frontend build)
 backend/generated/
+
+# Build outputs and runtime data (never commit)
+backend/private/
+backend/generated/
+frontend/dist/
+.npm/
+._*

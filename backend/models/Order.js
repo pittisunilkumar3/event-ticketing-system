@@ -43,6 +43,24 @@ const Order = {
       const perAttendee = contact_source==='attendee' || Boolean(payment) || items.some(item=>item.attendees!==undefined);
       if(!perAttendee&&items.some(item=>ticketForms.get(Number(item.ticket_type_id))?.source==='ticket'))fail('Enter one attendee for every selected ticket.');
       const udyamPolicy=await require('../services/udyam').publicConfig(event_id,conn);
+      // Pre-uploaded Udyam certificates arrive as references so the booking
+      // request stays small even on flaky mobile connections; hydrate them
+      // into the attendee file stream before validation.
+      const certificateIds=[];
+      if(udyamPolicy.enabled&&udyamPolicy.certificate_required){
+        const udyamUploads=require('../services/udyamUploads');
+        for(const item of items){
+          const people=(item.attendees||[]);
+          for(let index=0;index<people.length;index++){
+            const person=people[index];
+            if(person.udyam_certificate_id){
+              certificateIds.push(person.udyam_certificate_id);
+              const file=await udyamUploads.read(db.current().id,person.udyam_certificate_id);
+              registration_files.push({fieldname:`attendee_file_${item.ticket_type_id}_${index}_f_udyam_certificate`,originalname:file.name,mimetype:file.mime,size:file.size,buffer:file.buffer});
+            }
+          }
+        }
+      }
       const attendees = perAttendee ? require('../services/attendees').validate(items,ticketForms,registration_files,udyamPolicy) : null;
       if(contact_source==='attendee')({customer_name,email,phone}=require('../services/attendees').bookingContact(attendees));
       const answers = perAttendee ? [] : forms.answersFor(registrationForm.config,registration_answers,registration_files);
@@ -143,6 +161,8 @@ const Order = {
       if (!pending) await enqueue(conn, orderId, 'booking_confirmed');
       await conn.commit();
 
+      if(certificateIds.length){const udyamUploads=require('../services/udyamUploads');for(const id of certificateIds)udyamUploads.remove(db.current().id,id).catch(()=>{});}
+
       const order = await this.findById(orderId);
       return { order, tickets: await Ticket.findByOrderId(orderId) };
     } catch (err) {
@@ -240,7 +260,8 @@ const Order = {
       const [[eventOwner]]=await conn.query('SELECT event_id FROM orders WHERE id=?',[id]);
       if(eventOwner) await conn.query('SELECT id FROM events WHERE id=? FOR UPDATE',[eventOwner.event_id]);
       const [[order]] = await conn.query('SELECT * FROM orders WHERE id=? FOR UPDATE', [id]);
-      if (!order) {
+      // Archival already released this booking's inventory; a later cancel or refund must not release it twice.
+      if (!order || order.archived_at) {
         const err = new Error('Order not found');
         err.statusCode = 404;
         throw err;

@@ -17,6 +17,7 @@ function validateSiteSettings(input, current = {}) {
     ["country", 100, false],
     ["footer_text", 300, false],
     ["copyright_text", 300, false],
+    ["booking_notice", 240, false],
   ])
     output[key] = v.string(value[key], key.replaceAll("_", " "), max, required);
   output.site_url = v.url(value.site_url);
@@ -42,4 +43,14 @@ function publicSiteSettings(brand = {}) {
     ]),
   );
 }
-module.exports = { validateSiteSettings, publicSiteSettings };
+/** Whether the org-wide booking notice shows on an event's pages (default on). */
+async function bookingNoticeEnabled(eventId) {
+  const db = require("../config/db");
+  try {
+    const [[row]] = await db.query("SELECT value_json FROM system_settings WHERE setting_key = ?", ["booking_notice:" + Number(eventId)]);
+    return row ? JSON.parse(row.value_json).enabled !== false : true;
+  } catch {
+    return true;
+  }
+}
+module.exports = { validateSiteSettings, publicSiteSettings, bookingNoticeEnabled };

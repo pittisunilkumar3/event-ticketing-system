@@ -3,7 +3,7 @@ import { useParams, Link, useNavigate } from 'react-router-dom';
 import api from '../api/client';
 import { siteBase } from '../saas/context';
 import Icon from '../components/Icon';
-import { formatDateTime, formatEventDates, formatTime, formatCurrency } from '../utils/format';
+import {formatBookingDateTime, formatDateTime, formatEventDates, formatTime, formatCurrency } from '../utils/format';
 import './events.css';
 import EventRegistrationForm from './EventRegistrationForm';
 import TicketModal from './TicketTypeModal';
@@ -19,6 +19,8 @@ const emptyType = {
   min_per_order: 1,
   max_per_order: 10,
   sort_order: 0,
+  udyam_offer: '',
+  offer_price: '',
 };
 const inputDate = (value) =>
   String(value || '')
@@ -49,6 +51,23 @@ export default function AdminEventDetail() {
   useEffect(() => {
     load();
   }, [load]);
+  const [notifyEmail, setNotifyEmail] = useState('');
+  useEffect(() => { if (data?.event) setNotifyEmail(data.event.admin_notify_email || ''); }, [data]);
+  async function saveNotifyEmail() {
+    setBusy(true);
+    setError('');
+    setNotice('');
+    try {
+      const value = notifyEmail.trim();
+      const r = await api.put('/admin/events/' + id, { admin_notify_email: value });
+      setNotice(r.data.message + ' Paid bookings will alert ' + (value || 'nobody') + '.');
+      await load();
+    } catch (e) {
+      setError(e.response?.data?.message || 'Unable to save the alert email.');
+    } finally {
+      setBusy(false);
+    }
+  }
   async function action(kind, type) {
     setBusy(true);
     setError('');
@@ -113,6 +132,8 @@ export default function AdminEventDetail() {
       template_id: type.template_id || '',
       description: type.description || '',
       is_active: Boolean(type.is_active),
+      udyam_offer: type.udyam_discount_minor===null||type.udyam_discount_minor===undefined?'':String(Number(type.udyam_discount_minor)/100),
+      offer_price: type.offer_price===null||type.offer_price===undefined?'':String(type.offer_price),
     });
   }
   return (
@@ -195,6 +216,7 @@ export default function AdminEventDetail() {
             <strong>Organizer event link</strong>
             <a href={eventUrl} target="_blank" rel="noopener noreferrer">{eventUrl}</a>
             {(event.archived_at || event.status !== 'published') && <small>Publish this event to make it available to visitors.</small>}
+            {event.visibility === 'unlisted' && <small>Private event: hidden from public listings. Only people you send this link to can register.</small>}
           </div>
           <div className="ea-actions">
             <button className="ea-button" onClick={copyEventLink}>Copy link</button>
@@ -434,6 +456,7 @@ export default function AdminEventDetail() {
                   ['Admission', event.age_policy],
                   ['Organizer', event.organizer_name],
                   ['Contact', event.organizer_email],
+                  ['Booking alerts', event.admin_notify_email],
                   ['Event link', '/events/' + event.slug],
                 ].map(([k, v]) => (
                   <div key={k}>
@@ -448,6 +471,33 @@ export default function AdminEventDetail() {
                     {s.count} {s.status.replace('_', ' ')}
                   </span>
                 ))}
+              </div>
+            </div>
+          </section>
+          <section className="ea-panel">
+            <header>
+              <div>
+                <h2>New booking alerts</h2>
+                <p>
+                  Get an email here the moment a paid booking arrives. Edit the
+                  message in Mail Templates &gt; Admin &gt; New Booking Received.
+                </p>
+              </div>
+            </header>
+            <div className="ea-panel-body">
+              <label className="ea-field">
+                Send alert email to
+                <input
+                  type="email"
+                  value={notifyEmail}
+                  placeholder="you@example.com"
+                  onChange={(e) => setNotifyEmail(e.target.value)}
+                />
+              </label>
+              <div style={{ marginTop: 12 }}>
+                <button className="ea-button primary" disabled={busy} onClick={saveNotifyEmail}>
+                  Save alert email
+                </button>
               </div>
             </div>
           </section>
@@ -468,7 +518,7 @@ export default function AdminEventDetail() {
                   <span>
                     <strong>{o.customer_name}</strong>
                     <small>
-                      {o.booking_ref} · {formatDateTime(o.created_at)}
+                      {o.booking_ref} · {formatBookingDateTime(o.created_at)}
                     </small>
                   </span>
                   <span className="ea-pill">{o.status}</span>
