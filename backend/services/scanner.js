@@ -1,8 +1,14 @@
 const db = require('../config/db');
 const {fail} = require('./studioValidation');
 function eventId(value) {
-  if (!/^[1-9]\d*$/.test(String(value)) || !Number.isSafeInteger(Number(value))) fail('Choose a valid event.');
+ if (!/^[1-9]\d*$/.test(String(value)) || !Number.isSafeInteger(Number(value)) || Number(value)===ALL_EVENTS_ID) fail('Choose a valid event.');
   return Number(value);
+}
+// "All events" scope: no event is chosen, so the ticket's own event decides where it is valid.
+const ALL_EVENTS_ID=2147483647;
+function scope(value) {
+  if (value===undefined||value===null||value===''||Number(value)===ALL_EVENTS_ID) return null;
+  return eventId(value);
 }
 function ticketCode(value) {
   if (typeof value !== 'string' || !/^TCK-[A-Z0-9]{4}-[A-Z0-9]{4}-[A-Z0-9]{4}$/i.test(value.trim())) fail('Scan a TicketFlow ticket QR or enter its TCK code.');
@@ -35,7 +41,7 @@ async function find(code) {
 }
 function verdict(ticket, selectedEvent) {
  if(!ticket) return {valid:false,reason:'not_found',message:'Ticket not found in this organization.'};
- if(Number(ticket.event_id)!==selectedEvent) return {valid:false,reason:'wrong_event',message:'This ticket is for a different event.'};
+ if(selectedEvent!==null&&Number(ticket.event_id)!==selectedEvent) return {valid:false,reason:'wrong_event',message:'This ticket is for a different event.'};
  const result=(reason,message,valid=false)=>({valid,reason,message,ticket});
  if(ticket.event_archived_at || ticket.event_status!=='published') return result('event_unavailable','This event is not open for entry.');
  if(['cancelled','refunded'].includes(ticket.order_status)||ticket.status==='cancelled')return result('cancelled','This ticket has been cancelled or refunded.');
@@ -43,13 +49,15 @@ function verdict(ticket, selectedEvent) {
  if(ticket.order_status!=='paid')return result('unpaid','Payment has not been completed.');
  if(ticket.status==='checked_in')return result('already_used','This ticket has already been used.');
  if(ticket.status!=='valid')return result('invalid','This ticket is not valid for entry.');
- return result('valid','Ticket is valid. Entry has not been recorded.',true);
+ return result('valid',selectedEvent===null?`Ticket is valid for ${ticket.event_title}. Entry has not been recorded.`:'Ticket is valid. Entry has not been recorded.',true);
 }
-async function verify(input) {return verdict(await find(ticketCode(input.ticket_code)),eventId(input.event_id));}
+async function verify(input) {return verdict(await find(ticketCode(input.ticket_code)),scope(input.event_id));}
 async function checkIn(input) {
- const code=ticketCode(input.ticket_code),id=eventId(input.event_id);
- const before=verdict(await find(code),id);
+ const code=ticketCode(input.ticket_code),selected=scope(input.event_id);
+ const before=verdict(await find(code),selected);
  if(!before.valid)return before;
+ // Without a chosen event the ticket's own event is pinned, so the conditional update below still rechecks it.
+ const id=selected===null?Number(before.ticket.event_id):selected;
  // One conditional update serializes competing scanners and rechecks all mutable
  // eligibility fields, including payment, event and archive state at admission.
  const [updated]=await db.query(`UPDATE tickets t JOIN orders o ON o.id=t.order_id JOIN events e ON e.id=o.event_id
@@ -58,7 +66,7 @@ async function checkIn(input) {
  AND e.status='published' AND o.status='paid' AND o.payment_method NOT IN ('mock','razorpay_test') AND t.status='valid'`,[code,id]);
  const ticket=await find(code);
  if(updated.affectedRows===1)return {valid:true,reason:'checked_in',message:'Entry recorded. Admit this guest.',ticket};
- const current=verdict(ticket,id);
+ const current=verdict(ticket,selected);
  return current.valid?{valid:false,reason:'changed',message:'Ticket changed. Validate it again.'}:current;
 }
 async function events(query) {
@@ -72,20 +80,28 @@ async function events(query) {
  (SELECT COUNT(*) FROM tickets t JOIN orders o ON o.id=t.order_id WHERE o.event_id=e.id AND o.archived_at IS NULL AND o.status='paid' AND o.payment_method NOT IN ('mock','razorpay_test') AND t.status='checked_in') AS checked_in
  FROM events e WHERE ${where.replace('LIKE ?',"LIKE ? ESCAPE '='")} ORDER BY e.start_datetime DESC,e.id DESC LIMIT ? OFFSET ?`,[pattern,limit,(page-1)*limit]);
  const [[count]]=await db.query(`SELECT COUNT(*) total FROM events e WHERE ${where.replace('LIKE ?',"LIKE ? ESCAPE '='")}`,[pattern]);
+ // One gate scans every published event, public or private: the "All events" entry carries their combined counts.
+ if(page===1&&(search===''||/all/i.test(search))){
+  const [[all]]=await db.query(`SELECT COUNT(*) total,COALESCE(SUM(t.status='checked_in'),0) checked_in,
+ (SELECT MIN(n.start_datetime) FROM events n WHERE n.archived_at IS NULL AND n.status='published') AS start_datetime
+ FROM tickets t JOIN orders o ON o.id=t.order_id JOIN events e ON e.id=o.event_id
+ WHERE e.archived_at IS NULL AND e.status='published' AND o.archived_at IS NULL AND o.status='paid' AND o.payment_method NOT IN ('mock','razorpay_test') AND t.status IN ('valid','checked_in')`);
+ rows.unshift({id:ALL_EVENTS_ID,title:'All events',venue:'',city:'',start_datetime:all.start_datetime,end_datetime:null,schedule_text:'Scan any ticket from any public or private event',entry_instructions:'Check the event name shown on the ticket before admitting.',total:Number(all.total),checked_in:Number(all.checked_in),all_events:true});
+ }
  return {events:rows,page,pages:Math.ceil(Number(count.total)/limit)};
 }
 async function guests(query) {
- const id=eventId(query.event_id),page=eventId(query.page||1),limit=30;
+ const id=scope(query.event_id),page=eventId(query.page||1),limit=30;
  const search=query.search||'';
  if(typeof search!=='string'||search.length>100)fail('Search must be 100 characters or fewer.');
  if(query.status && !['checked_in','valid'].includes(query.status))fail('Invalid entry filter.');
  const pattern='%'+search.trim().replace(/[=%_]/g,'=$&')+'%';
- const where=`o.event_id=? AND o.archived_at IS NULL AND e.archived_at IS NULL AND o.status='paid' AND o.payment_method NOT IN ('mock','razorpay_test')
+ const where=`${id===null?'':'o.event_id=? AND '}o.archived_at IS NULL AND e.archived_at IS NULL AND o.status='paid' AND o.payment_method NOT IN ('mock','razorpay_test')
  AND t.status IN ('valid','checked_in') ${query.status?'AND t.status=?':''}
  AND (t.attendee_name LIKE ? ESCAPE '=' OR o.customer_name LIKE ? ESCAPE '=' OR t.ticket_code LIKE ? ESCAPE '=' OR o.booking_ref LIKE ? ESCAPE '=')`;
- const params=[id,...(query.status?[query.status]:[]),pattern,pattern,pattern,pattern];
+ const params=[...(id===null?[]:[id]),...(query.status?[query.status]:[]),pattern,pattern,pattern,pattern];
  const [tickets]=await db.query(`SELECT ${fields} ${joins} WHERE ${where} ORDER BY t.checked_in_at DESC,t.id DESC LIMIT ? OFFSET ?`,[...params,limit,(page-1)*limit]);
  const [[count]]=await db.query(`SELECT COUNT(*) total ${joins} WHERE ${where}`,params);
  return {tickets,total:Number(count.total),page,pages:Math.ceil(Number(count.total)/limit)};
 }
-module.exports={eventId,ticketCode,verdict,verify,checkIn,events,guests};
+module.exports={eventId,ticketCode,verdict,verify,checkIn,events,guests,scope,ALL_EVENTS_ID};

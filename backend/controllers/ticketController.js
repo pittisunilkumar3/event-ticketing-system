@@ -14,7 +14,11 @@ const lookup = asyncHandler(async (req, res) => {
 /** POST /api/admin/tickets/checkin — admit a ticket to the selected event through the scanner core */
 const checkIn = asyncHandler(async (req, res) => {
   const { ticket_code, event_id } = req.body || {};
-  const result = await scanner.checkIn({ ticket_code, event_id });
+  // Only the gate scanner may omit the event; the web screen always names it.
+  const result = await scanner.checkIn({
+    ticket_code,
+    event_id: scanner.eventId(event_id),
+  });
   const ticket = result.ticket ? await Ticket.findByCode(result.ticket.ticket_code) : null;
   const status = result.valid ? 200 : result.reason === 'not_found' ? 404 : 409;
   res.status(status).json({ success: result.valid, message: result.message, data: { reason: result.reason, ticket } });

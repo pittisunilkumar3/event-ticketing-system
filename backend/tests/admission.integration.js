@@ -158,7 +158,8 @@ async function financialSnapshot() {
   }
   const unknown = await raw(a.path + '/admin/tickets/checkin', {ticket_code: 'TCK-AAAA-BBBB-CCCC', event_id: 101}, a.owner);
   assert.equal(unknown.status, 404);
-  for (const body of [{ticket_code: codes.good}, {ticket_code: codes.good, event_id: 'abc'}, {ticket_code: codes.good, event_id: 0}, {event_id: 101}, {ticket_code: 'not-a-code', event_id: 101}, {ticket_code: ['TCK'], event_id: 101}]) {
+  const {ALL_EVENTS_ID} = require('../services/scanner');
+  for (const body of [{ticket_code: codes.good}, {ticket_code: codes.good, event_id: 'abc'}, {ticket_code: codes.good, event_id: 0}, {ticket_code: codes.good, event_id: ALL_EVENTS_ID}, {event_id: 101}, {ticket_code: 'not-a-code', event_id: 101}, {ticket_code: ['TCK'], event_id: 101}]) {
     assert.equal((await raw(a.path + '/admin/tickets/checkin', body, a.owner)).status, 400, JSON.stringify(body));
   }
   const [[untouched]] = await db.run(a.org, () => db.query("SELECT COUNT(*) n FROM tickets WHERE status='checked_in'"));
