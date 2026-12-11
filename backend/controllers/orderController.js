@@ -59,6 +59,11 @@ const list = asyncHandler(async (req, res) => {
   if(separated&&!['real','test'].includes(booking_group))fail('Choose real bookings or test and demo bookings.');
   const offset = (Number(page) - 1) * Number(limit);
   const orders = await Order.findAll({ status, event_id, search, booking_group, limit: Number(limit), offset });
+  // Lapsed online bookings are the ones that can be offered a payment link again.
+  const lapsed = orders.filter(o => o.status === 'cancelled' && /^razorpay/.test(o.payment_method || '')).map(o => o.id);
+  const payments = lapsed.length ? (await require('../config/db').platform.query('SELECT order_id,status,provider_payment_id,provider_order_id FROM booking_payments WHERE organization_id=? AND order_id IN (?)', [req.organization.id, lapsed]))[0] : [];
+  const paymentOf = Object.fromEntries(payments.map(p => [p.order_id, p]));
+  for (const o of orders) o.payment_retryable = require('../services/bookingPayments').retryLinkOffered(o, paymentOf[o.id]);
   const total = await Order.countAll({ status, event_id, search, booking_group });
   res.json({
     success: true,

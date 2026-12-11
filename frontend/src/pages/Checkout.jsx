@@ -19,6 +19,7 @@ import {eventThemeId, refreshCheckoutTheme} from './eventTheme';
 import {watchEventContent} from '../settings/watchEventContent';
 import CheckoutAttendees,{attendeePayload} from './CheckoutAttendees';
 import {checkoutDestination} from './checkoutNavigation';
+import {submitOrder} from './checkoutSubmit';
 import useUdyam,{udyamItems} from './useUdyam';
 import {useSiteSettings} from '../settings/SiteSettingsContext';
 import {rememberBookingAccess} from './bookingAccess';
@@ -155,21 +156,7 @@ export default function Checkout() {
         items: attendeeData.items,
         form_revision:data.registrationForm?.revision||0,
       };
-      const attachments=attendeeData.attachments;
-      const sendOrder=()=>{
-        let body=payload;
-        if(attachments.length){body=new FormData();body.append('booking',JSON.stringify(payload));for(const f of attachments)body.append(f.name,f.file);}
-        return api.post('/orders',body,attachments.length?{headers:{'Content-Type':'multipart/form-data'}}:undefined);
-      };
-      let res;
-      for(let attempt=0;;attempt++){
-        try{res=await sendOrder();break;}
-        catch(err){
-          if(err.response||attempt>=2)throw err;
-          await new Promise(r=>setTimeout(r,1500*(attempt+1)));
-        }
-      }
-      await pay(res.data);
+      await pay(await submitOrder(api,payload,attendeeData.attachments));
     } catch (e) {
       setError(
         e.response?.data?.message || (e.message === 'Network Error' ? 'Your network connection dropped while confirming the booking. Check your internet and tap Pay again — you will not be charged twice.' : e.message) || 'Booking failed. Please try again.'
@@ -191,6 +178,8 @@ export function CheckoutPageView({data,items,people={},pending=null,busy=false,e
   let breakdown=discountQuote?.breakdown;
   if(pending){try{breakdown=JSON.parse(pending.order.coupon_breakdown||'null');}catch{breakdown=null;}}
   const freeLabel=total===0&&items.length===1&&items[0].type?.price_label?items[0].type.price_label:null;
+  // A lapsed booking whose organizer sent a retry link is payable again through the same provider order.
+  const retry=pending?.payment.status==='expired'&&pending.payment.can_pay;
 
   return (
     <main className={`booking-page checkout-page event-theme-${eventThemeId(event.page_theme)}`}>
@@ -238,7 +227,7 @@ export function CheckoutPageView({data,items,people={},pending=null,busy=false,e
               </div>
               <span>{total===0?(freeLabel?freeLabel.toUpperCase():'FREE'):data.payment?.mode==='live'?'SECURE':'TEST MODE'}</span>
             </div>
-            {pending&&<div className="booking-alert"><strong>Booking {pending.order.booking_ref}</strong><p>{pending.order.customer_name} · {pending.order.email}</p><p>Payment status: {pending.payment.status.replaceAll('_',' ')}. Your original total is {formatCurrency(pending.order.total_amount,pending.order.currency)}. Unpaid reservations are held for 15 minutes.</p><button type="button" disabled={busy} onClick={onCheckPayment}>Check payment</button>{pending.payment.status==='expired'&&<button type="button" disabled={busy} onClick={onStartNew}>Start a new booking</button>}</div>}
+            {pending&&<div className="booking-alert"><strong>Booking {pending.order.booking_ref}</strong><p>{pending.order.customer_name} · {pending.order.email}</p>{retry?<p>This booking was cancelled when payment did not arrive. Pay now and the same tickets are confirmed.</p>:<p>Payment status: {pending.payment.status.replaceAll('_',' ')}. Your original total is {formatCurrency(pending.order.total_amount,pending.order.currency)}. Unpaid reservations are held for 15 minutes.</p>}<button type="button" disabled={busy} onClick={onCheckPayment}>Check payment</button>{pending.payment.status==='expired'&&!retry&&<button type="button" disabled={busy} onClick={onStartNew}>Start a new booking</button>}</div>}
             {error && (
               <div className="booking-alert" role="alert">
                 {error}
@@ -251,7 +240,7 @@ export function CheckoutPageView({data,items,people={},pending=null,busy=false,e
             <button className="booking-primary" disabled={busy||couponBusy||pricingBusy||(!pending&&udyam?.blocked)||(total>0&&(!data.payment?.configured||!data.payment?.has_webhook_secret))||(pending&&!pending.payment.can_pay)}>
               {busy
                 ? 'Preparing payment…'
-                : (pending?'Resume payment':total===0?(freeLabel?'Confirm '+freeLabel+' booking':'Confirm booking'):'Pay securely') + ' · ' + formatCurrency(total)}
+                : (pending&&!retry?'Resume payment':total===0?(freeLabel?'Confirm '+freeLabel+' booking':'Confirm booking'):'Pay securely') + ' · ' + formatCurrency(total)}
               <Icon name="arrow" />
             </button>
             <p className="checkout-fineprint">

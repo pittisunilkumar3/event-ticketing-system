@@ -86,4 +86,26 @@ function bookingContact(attendees){
  if(!person)fail('Enter one attendee for every selected ticket.');
  return {customer_name:person.name,email:person.email||'',phone:person.phone||null};
 }
-module.exports={validate,save,forOrder,bookingContact};
+// Student ID numbers are one per event: unique inside a booking and across its live bookings.
+// Cancelled, refunded and archived bookings release their IDs automatically.
+async function studentIdConflict(conn,eventId,people,excludeOrderId=null){
+ const ids=[];
+ for(const person of people||[]){
+  const answer=(person.answers||[]).find(a=>a.id==='f_student_id');
+  const value=typeof answer?.value==='string'?answer.value.trim():'';
+  if(value)ids.push(value);
+ }
+ if(!ids.length)return null;
+ const seen=new Set();
+ for(const value of ids){
+  const key=value.toLowerCase();
+  if(seen.has(key))return `Student ID ${value} appears more than once in this booking. Each student needs their own ID.`;
+  seen.add(key);
+ }
+ const [rows]=await conn.query("SELECT a.answers_json FROM order_attendees a JOIN orders o ON o.id=a.order_id WHERE o.event_id=? AND o.archived_at IS NULL AND o.status IN ('pending','paid')"+(excludeOrderId?' AND o.id<>?':''),excludeOrderId?[eventId,excludeOrderId]:[eventId]);
+ const taken=new Set();
+ for(const row of rows)for(const answer of JSON.parse(row.answers_json||'[]'))if(answer.id==='f_student_id'&&typeof answer.value==='string')taken.add(answer.value.trim().toLowerCase());
+ for(const value of ids)if(taken.has(value.toLowerCase()))return `Student ID ${value} has already been used for this event. Each student can book once.`;
+ return null;
+}
+module.exports={validate,save,forOrder,bookingContact,studentIdConflict};

@@ -59,7 +59,7 @@ async function checkout(p){
  if(order?.archived_at)fail('This booking has been removed.',410);
  const [reserved]=await db.query('SELECT ticket_type_id,qty,design_json FROM booking_reserved_items WHERE order_id=?',[p.order_id]);
  const items=reserved.map(r=>{const design=JSON.parse(r.design_json);return {ticket_type_id:r.ticket_type_id,qty:r.qty,name:design.type_name,price:design.price};});
- return {attendees:await require('./attendees').forOrder(p.order_id),items,paid:p.status==='paid',order,tickets:p.status==='paid'?await require('../models/Ticket').findByOrderId(p.order_id):[],payment:{id:p.id,status:p.status,can_pay:Boolean((!settings.liveOnly()||p.mode==='live')&&p.can_pay&&!p.provider_payment_id&&['pending','review'].includes(p.status)),order_id:p.provider_order_id,key:p.key_id,amount:Number(p.amount_minor),currency:p.currency,mode:p.mode,expires_at:p.expires_at}};
+ return {attendees:await require('./attendees').forOrder(p.order_id),items,paid:p.status==='paid',order,tickets:p.status==='paid'?await require('../models/Ticket').findByOrderId(p.order_id):[],payment:{id:p.id,status:p.status,can_pay:Boolean((!settings.liveOnly()||p.mode==='live')&&p.can_pay&&!p.provider_payment_id&&(['pending','review'].includes(p.status)||(p.status==='expired'&&order?.status==='cancelled'))),order_id:p.provider_order_id,key:p.key_id,amount:Number(p.amount_minor),currency:p.currency,mode:p.mode,expires_at:p.expires_at}};
 }
 async function tenant(p,fn){const [[org]]=await db.platform.query('SELECT * FROM organizations WHERE id=?',[p.organization_id]);if(!org)fail('Organizer not found.',404);return db.run(org,fn);}
 // Late recovery must see claims committed by other events while it waits for their shared coupon lock.
@@ -109,6 +109,57 @@ async function refreshPaymentLink(orderId){
   return {order,amount_minor:Number(fresh.amount_minor),currency:fresh.currency};
  });
  return {token,...refreshed};
+}
+// Organizer "resend payment link" for a booking that lapsed unpaid. Nothing is reserved here: the
+// customer pays the booking's original provider order, and the late-capture recovery takes stock and
+// claims back, issues the tickets and confirms, or holds the payment for review. A link is therefore
+// issued only while that recovery would succeed today, and it carries its own deadline in expires_at.
+const RETRY_LINK_HOURS=48;
+async function retryPaymentLink(orderId){
+ const id=Number(orderId);
+ if(!Number.isSafeInteger(id)||id<1)fail('Booking not found.',404);
+ const [[p]]=await db.platform.query('SELECT * FROM booking_payments WHERE organization_id=? AND order_id=?',[db.current().id,id]);
+ if(!p)fail('No payment attempt exists for this booking.',409);
+ if(p.status!=='expired'||p.provider_payment_id)fail(`This payment is ${p.status} and cannot be retried.`,409);
+ if(!p.provider_order_id)fail('The original payment session was never created. Ask the customer to start a new booking.',409);
+ // The provider is asked before the locks, never under them; the locked checks below stay authoritative.
+ const provider=await gateway.razorpay('orders/'+encodeURIComponent(p.provider_order_id),undefined,await configFor(p));
+ if(provider.status==='paid'||Number(provider.amount_paid)>0)fail('The payment provider already reports a payment for this booking. Review it before sending another link.',409);
+ const token=crypto.randomBytes(24).toString('hex'),request_hash=hash(token);
+ const retried=await transaction(p,async(conn,fresh)=>{
+  const [[order]]=await conn.query('SELECT o.*,e.status event_status,e.archived_at event_archived,e.start_datetime event_start,e.end_datetime event_end FROM orders o JOIN events e ON e.id=o.event_id WHERE o.id=? FOR UPDATE',[p.order_id]);
+  if(!order||order.archived_at)fail('Booking not found.',404);
+  if(order.status!=='cancelled')fail(`This booking is ${order.status}. A lapsed-booking link needs a booking cancelled for non-payment.`,409);
+  if(!order.email||!order.email.trim())fail('This booking has no customer email address.',409);
+  if(fresh.provider_payment_id)fail('This payment needs organizer review before it can be retried.',409);
+  if(fresh.status!=='expired')fail(`This payment is ${fresh.status} and cannot be retried.`,409);
+  if(!fresh.provider_order_id)fail('The original payment session was never created. Ask the customer to start a new booking.',409);
+  const [[issued]]=await conn.query('SELECT (SELECT COUNT(*) FROM tickets WHERE order_id=?) tickets,(SELECT COUNT(*) FROM event_wallet_entries WHERE order_id=?) credits',[p.order_id,p.order_id]);
+  if(Number(issued.tickets)||Number(issued.credits))fail('Tickets were already issued for this booking.',409);
+  // The same conditions the late-capture recovery applies, read without reserving anything.
+  const [items]=await conn.query('SELECT r.qty,t.name,t.is_active,t.archived_at,t.sales_start,t.sales_end,t.quantity,t.sold FROM booking_reserved_items r JOIN ticket_types t ON t.id=r.ticket_type_id WHERE r.order_id=? ORDER BY r.ticket_type_id',[p.order_id]);
+  if(!items.length)fail('This booking has no reserved tickets to issue.',409);
+  const event={archived_at:order.event_archived,status:order.event_status,start_datetime:order.event_start,end_datetime:order.event_end};
+  const sale=availability(event,OPEN_SALE);
+  if(sale==='unavailable')fail('This event is no longer published.',409);
+  if(sale==='ended')fail('This event has already ended.',409);
+  for(const item of items){
+   if(!item.is_active||item.archived_at||['scheduled','ended'].includes(availability(event,item)))fail(`"${item.name}" is no longer on sale.`,409);
+   if(Number(item.quantity)-Number(item.sold)<item.qty)fail(`Only ${Math.max(Number(item.quantity)-Number(item.sold),0)} of ${item.qty} "${item.name}" tickets are available.`,409);
+  }
+  const [[limits]]=await conn.query(`SELECT LEAST(DATE_ADD(NOW(),INTERVAL ${RETRY_LINK_HOURS} HOUR),COALESCE(?,?),COALESCE((SELECT MIN(t.sales_end) FROM booking_reserved_items r JOIN ticket_types t ON t.id=r.ticket_type_id WHERE r.order_id=?),'9999-12-31 00:00:00')) deadline`,[order.event_end,order.event_start,p.order_id]);
+  const expires_at=typeof limits.deadline==='string'?limits.deadline:limits.deadline.toISOString().slice(0,19).replace('T',' ');
+  if(new Date(expires_at.replace(' ','T')+'Z')<=new Date())fail('Ticket sales for this event have ended.',409);
+  await conn.query(`UPDATE ${table} SET request_hash=?,expires_at=? WHERE id=?`,[request_hash,expires_at,fresh.id]);
+  await conn.query('UPDATE orders SET checkout_request_hash=? WHERE id=?',[request_hash,p.order_id]);
+  return {order,amount_minor:Number(fresh.amount_minor),currency:fresh.currency,expires_at};
+ });
+ await db.platform.query(`INSERT INTO ${central('platform_audit')}(organization_id,action,details_json) VALUES (?,'payment.retry_link',?)`,[p.organization_id,JSON.stringify({booking_payment_id:p.id,order_id:p.order_id,expires_at:retried.expires_at})]);
+ return {token,...retried};
+}
+// Admin lists: "Resend payment link" is offered for a lapsed online booking whose provider order can still be paid.
+function retryLinkOffered(order,payment){
+ return Boolean(order?.status==='cancelled'&&/^razorpay/.test(order.payment_method||'')&&payment?.status==='expired'&&!payment.provider_payment_id&&payment.provider_order_id);
 }
 // Reinstating a released hold needs a fresh look at the provider, which must never happen while
 // the event and payment locks are held, so settle() asks for it and fulfill() retries once.
@@ -172,6 +223,8 @@ async function recoverLate(conn,fresh,payment,providerOrder,proof){
   attendees=await require('./attendees').forOrder(fresh.order_id,conn);
   if(!items.length)block('no_reserved_items','The booking has no reserved tickets to issue.');
   if(attendeesMismatch(items,attendees))block('attendee_mismatch','Attendee details do not match the reserved tickets.');
+  const studentConflict=await require('./attendees').studentIdConflict(conn,fresh.event_id,attendees,fresh.order_id);
+  if(studentConflict)block('student_id_conflict',studentConflict);
   const [[issued]]=await conn.query('SELECT (SELECT COUNT(*) FROM tickets WHERE order_id=?) tickets,(SELECT COUNT(*) FROM event_wallet_entries WHERE order_id=?) credits',[fresh.order_id,fresh.order_id]);
   if(Number(issued.tickets)||Number(issued.credits))block('already_issued','Tickets or a wallet credit already exist for this booking.');
   for(const item of items){
@@ -330,4 +383,4 @@ async function sweep(){if(working)return;working=true;try{
  for(const p of late){try{await db.platform.query('UPDATE booking_payments SET updated_at=NOW() WHERE id=?',[p.id]);await reconcile(p);}catch{/* the next scheduled look retries */}}
 }finally{working=false;}}
 function startWorker(){return require('./workerTimer')(sweep,60000,()=>console.error('Booking payment reconciliation needs attention.'));}
-module.exports={lockedConfig,register,create,resume,verify,refund,cancelOrder,webhookEvent,fulfill,processedRefund,expire,refreshPaymentLink,sweep,startWorker,central};
+module.exports={lockedConfig,register,create,resume,verify,refund,cancelOrder,webhookEvent,fulfill,processedRefund,expire,refreshPaymentLink,retryPaymentLink,retryLinkOffered,sweep,startWorker,central};

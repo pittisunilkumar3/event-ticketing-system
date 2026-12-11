@@ -4,6 +4,8 @@ import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
 
 export default defineConfig({
+  // Tabs opened before a deploy keep loading their older script files, so a build adds files instead of emptying dist.
+  build: { emptyOutDir: false },
   plugins: [react(), tailwindcss(), {
     name:'early-public-data',
     transformIndexHtml: {order:'post', handler(html) {

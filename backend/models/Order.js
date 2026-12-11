@@ -62,6 +62,10 @@ const Order = {
         }
       }
       const attendees = perAttendee ? require('../services/attendees').validate(items,ticketForms,registration_files,udyamPolicy) : null;
+      if(attendees){
+        const conflict=await require('../services/attendees').studentIdConflict(conn,event_id,[...attendees.values()].flat());
+        if(conflict)fail(conflict,409);
+      }
       if(contact_source==='attendee')({customer_name,email,phone}=require('../services/attendees').bookingContact(attendees));
       const answers = perAttendee ? [] : forms.answersFor(registrationForm.config,registration_answers,registration_files);
 

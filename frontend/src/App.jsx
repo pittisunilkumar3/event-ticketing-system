@@ -5,6 +5,7 @@ import { SiteSettingsProvider } from './settings/SiteSettingsContext';
 import Navbar from './components/Navbar';
 import Footer from './components/Footer';
 import InAppBrowserWarning from './components/InAppBrowserWarning';
+import AppBoundary from './components/AppBoundary';
 
 import './pages/customer.css';
 import './pages/landing.css';
@@ -36,6 +37,11 @@ function ScrollToTop() {
   useEffect(() => { window.scrollTo({ top: 0, behavior: 'instant' }); }, [pathname]);
   return null;
 }
+// A failed page shows a readable message inside the site layout and recovers on the next route.
+function Guarded({ fallback, children }) {
+  const { pathname } = useLocation();
+  return <AppBoundary resetKey={pathname}><Suspense fallback={fallback}>{children}</Suspense></AppBoundary>;
+}
 
 export default function App() {
   return (
@@ -57,7 +63,7 @@ export default function App() {
               <>
                 <Navbar />
                 <div className="customer-shell flex-1">
-                  <Suspense fallback={<div className="p-8" role="status">Loading page…</div>}><Routes>
+                  <Guarded fallback={<div className="p-8" role="status">Loading page…</div>}><Routes>
                     <Route path="/" element={<Home />} />
                     <Route path="/events" element={<BrowseEvents />} />
                     <Route path="/events/:slug" element={<EventDetail />} />
@@ -66,7 +72,7 @@ export default function App() {
                     <Route path="/my-bookings" element={<MyBookings />} />
                     <Route path="/pages/:slug" element={<PolicyPage />} />
                     <Route path="*" element={<NotFound />} />
-                  </Routes></Suspense>
+                  </Routes></Guarded>
                 </div>
                 <Footer />
               </>

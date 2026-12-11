@@ -7,9 +7,10 @@ import IssuedTicketPreview from './IssuedTicketPreview';
 import './orderDetails.css';
 import './ticketBookings.css';
 
-export function TicketRows({tickets,onPreview,previewLoading}) {
- return <div className="ticket-report-table"><table><thead><tr><th>Attendee</th><th>Ticket</th><th>Event / pass</th><th>Booking</th><th>Check-in</th><th>Booked</th><th><span className="sr-only">Actions</span></th></tr></thead>
- <tbody>{tickets.map(ticket=><tr key={ticket.id}>
+export function TicketRows({tickets,onPreview,previewLoading,startIndex=0}) {
+ return <div className="ticket-report-table"><table><thead><tr><th>S.No</th><th>Attendee</th><th>Ticket</th><th>Event / pass</th><th>Booking</th><th>Check-in</th><th>Booked</th><th><span className="sr-only">Actions</span></th></tr></thead>
+ <tbody>{tickets.map((ticket,index)=><tr key={ticket.id}>
+  <td className="ticket-report-sno">{startIndex+index+1}</td>
   <td><strong>{ticket.attendee_name||'Name not recorded'}</strong><span>{ticket.attendee_email||'Email not recorded'}</span><span>{ticket.attendee_phone||'Phone not recorded'}</span></td>
   <td><code>{ticket.ticket_code}</code></td>
   <td><strong>{ticket.type_name}</strong><span>{ticket.event_title}</span></td>
@@ -76,7 +77,7 @@ export default function TicketBookings() {
   </div>
   <div className="ticket-report-summary"><p aria-live="polite">{loading?'Loading tickets…':pagination?`${pagination.total} ${pagination.total===1?'ticket':'tickets'} · ${group==='test'?'Test & demo':'Real bookings'}`:''}</p><button type="button" onClick={()=>setParams({view:'tickets',...(group==='test'?{booking_group:'test'}:{})})}>Clear filters</button></div>
   {choicesError&&<Alert>{choicesError}</Alert>}{error&&<Alert>{error}</Alert>}{actionError&&<Alert>{actionError}</Alert>}
-  {loading?<Spinner/>:!error&&(result?.tickets.length?<TicketRows tickets={result.tickets} onPreview={ticket=>{setActionError('');setPreviewLoading(ticket);}} previewLoading={previewLoading?.id}/>:<div className="ticket-report-empty"><h3>No matching tickets</h3><p>Try another filter or check the order view for bookings awaiting payment.</p></div>)}
+  {loading?<Spinner/>:!error&&(result?.tickets.length?<TicketRows tickets={result.tickets} startIndex={(pagination.page-1)*pagination.limit} onPreview={ticket=>{setActionError('');setPreviewLoading(ticket);}} previewLoading={previewLoading?.id}/>:<div className="ticket-report-empty"><h3>No matching tickets</h3><p>Try another filter or check the order view for bookings awaiting payment.</p></div>)}
   {!loading&&pagination?.pages>1&&<nav className="ticket-report-pagination" aria-label="Ticket pages"><button type="button" disabled={pagination.page<=1} onClick={()=>change('page',String(pagination.page-1))}>Previous</button><span>Page {pagination.page} of {pagination.pages}</span><button type="button" disabled={pagination.page>=pagination.pages} onClick={()=>change('page',String(pagination.page+1))}>Next</button></nav>}
   {preview&&<IssuedTicketPreview {...preview} onClose={()=>setPreview(null)}/>}
  </div>;

@@ -633,6 +633,131 @@ async function scenario(name, fn) { await fn(); groups++; console.log('PASS ' + 
     assert.equal((await rows('SELECT id FROM tickets WHERE order_id=?', [ancient.booking.orderId])).length, 1);
   });
 
+  await scenario('an organizer retry link makes a lapsed booking payable again, and the late-capture path then confirms that same booking', async () => {
+    const event = await makeEvent();
+    const [type] = event.types;
+    const booking = await book(event, [{ type, people: people('s10', 1) }]);
+    await expireNow(booking);
+    // Without a link a lapsed booking cannot be paid from its old checkout.
+    assert.equal((await inOrg(() => bookingPayments.resume(booking.request_key))).payment.can_pay, false);
+    const link = await inOrg(() => bookingPayments.retryPaymentLink(booking.orderId));
+    assert.equal(link.order.id, booking.orderId);
+    assert.equal(link.amount_minor, 5000);
+    assert.equal(link.currency, 'INR');
+    assert.match(link.expires_at, /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/);
+    const payment = await paymentOf(booking.orderId);
+    assert.equal(payment.status, 'expired', 'a link reserves nothing: the booking stays lapsed until it is paid');
+    assert.equal(await orderStatus(booking.orderId), 'cancelled');
+    assert.equal(await sold(type), 0);
+    assert.equal((await audits(payment.id, 'payment.retry_link')).length, 1);
+    // The old checkout token is retired with the link; the link opens the booking's original provider order.
+    await assert.rejects(inOrg(() => bookingPayments.resume(booking.request_key)), error => error.statusCode === 404);
+    const checkout = await inOrg(() => bookingPayments.resume(link.token));
+    assert.equal(checkout.payment.can_pay, true);
+    assert.equal(checkout.payment.status, 'expired');
+    assert.equal(checkout.payment.order_id, booking.providerOrderId);
+    assert.equal(checkout.order.status, 'cancelled');
+    // While the customer decides, nothing moves: not through the sweep, not through the link's own deadline.
+    await bookingPayments.sweep();
+    assert.equal((await paymentOf(booking.orderId)).status, 'expired');
+    assert.equal(await orderStatus(booking.orderId), 'cancelled');
+    assert.equal(await sold(type), 0);
+    // The customer pays: the signed handler response runs the late-capture recovery and confirms the booking.
+    const entity = capture(booking);
+    const result = await inOrg(() => bookingPayments.verify(link.token, proofFor(entity)));
+    assert.equal(result.paid, true);
+    assert.equal(result.tickets.length, 1);
+    assert.equal(result.order.status, 'paid');
+    assert.equal(result.payment.status, 'paid');
+    assert.equal(result.payment.can_pay, false);
+    assert.equal(await sold(type), 1);
+    assert.equal((await rows('SELECT entry_type,amount FROM event_wallet_entries WHERE order_id=?', [booking.orderId])).length, 1);
+    assert.equal((await audits((await paymentOf(booking.orderId)).id, 'payment.late_recovered')).length, 1);
+    await replayUnchanged({ ...booking, request_key: link.token }, entity);
+    // A paid booking is never offered another link.
+    await assert.rejects(inOrg(() => bookingPayments.retryPaymentLink(booking.orderId)), error => error.statusCode === 409 && /paid/.test(error.message));
+  });
+
+  await scenario('a retry link is refused unless the lapsed booking could still be confirmed', async () => {
+    const refused = (booking, pattern) => assert.rejects(inOrg(() => bookingPayments.retryPaymentLink(booking.orderId)), error => error.statusCode === 409 && pattern.test(error.message));
+    const event = await makeEvent({ quantities: [10, 10] });
+    const [type] = event.types;
+    // A booking still waiting for payment keeps its ordinary resend.
+    const waiting = await book(event, [{ type, people: people('s11a', 1) }]);
+    await refused(waiting, /pending/);
+    await expireNow(waiting);
+    const lapsed = await book(event, [{ type, people: people('s11b', 2) }]);
+    await expireNow(lapsed);
+    const setEvent = (column, value) => inOrg(() => db.query(`UPDATE events SET ${column}=? WHERE id=?`, [value, event.id]));
+    const setType = (column, value) => inOrg(() => db.query(`UPDATE ticket_types SET ${column}=? WHERE id=?`, [value, type]));
+    // Not enough tickets are free for the lapsed booking.
+    const holder = await book(event, [{ type, people: people('s11c', 10) }]);
+    await refused(lapsed, /Only 0 of 2 .* tickets are available/);
+    await expireNow(holder);
+    await setType('is_active', 0);
+    await refused(lapsed, /no longer on sale/);
+    await setType('is_active', 1);
+    await setEvent('status', 'draft');
+    await refused(lapsed, /no longer published/);
+    await setEvent('status', 'published');
+    await setEvent('start_datetime', '2020-01-01 09:00:00');
+    await setEvent('end_datetime', '2020-01-02 18:00:00');
+    await refused(lapsed, /already ended/);
+    await setEvent('start_datetime', '2035-01-01 09:00:00');
+    await setEvent('end_datetime', '2035-01-02 18:00:00');
+    // A payment the provider already holds is reviewed, never paid twice.
+    providerOrders.get(lapsed.providerOrderId).status = 'paid';
+    await refused(lapsed, /already reports a payment/);
+    providerOrders.get(lapsed.providerOrderId).status = 'created';
+    // A booking the organizer removed is gone.
+    await inOrg(() => archiveBookings([lapsed.orderId]));
+    await assert.rejects(inOrg(() => bookingPayments.retryPaymentLink(lapsed.orderId)), error => error.statusCode === 404);
+    // The admin list offers the link only for a lapsed online booking with an unpaid provider order.
+    assert.equal(bookingPayments.retryLinkOffered(await one('SELECT status,payment_method FROM orders WHERE id=?', [waiting.orderId]), await paymentOf(waiting.orderId)), true);
+    for (const [order, payment] of [
+      [{ status: 'cancelled', payment_method: 'razorpay_live' }, { status: 'paid', provider_payment_id: 'pay_x', provider_order_id: 'order_x' }],
+      [{ status: 'cancelled', payment_method: 'razorpay_live' }, { status: 'expired', provider_payment_id: null, provider_order_id: null }],
+      [{ status: 'cancelled', payment_method: 'razorpay_live' }, { status: 'review', provider_payment_id: null, provider_order_id: 'order_x' }],
+      [{ status: 'pending', payment_method: 'razorpay_live' }, { status: 'expired', provider_payment_id: null, provider_order_id: 'order_x' }],
+      [{ status: 'cancelled', payment_method: 'mock' }, { status: 'expired', provider_payment_id: null, provider_order_id: 'order_x' }],
+      [{ status: 'cancelled', payment_method: 'razorpay_live' }, null],
+    ]) assert.equal(bookingPayments.retryLinkOffered(order, payment), false);
+  });
+
+  await scenario('a retry link stops at its deadline, never outlives sales, and can be issued again', async () => {
+    const event = await makeEvent();
+    const [type] = event.types;
+    const booking = await book(event, [{ type, people: people('s12', 1) }]);
+    await expireNow(booking);
+    // Sales closing sooner than the link shortens it to that moment.
+    await inOrg(() => db.query('UPDATE ticket_types SET sales_end=DATE_ADD(NOW(),INTERVAL 3 HOUR) WHERE id=?', [type]));
+    const short = await inOrg(() => bookingPayments.retryPaymentLink(booking.orderId));
+    const [[salesEnd]] = await inOrg(() => db.query('SELECT sales_end FROM ticket_types WHERE id=?', [type]));
+    assert.equal(short.expires_at, salesEnd.sales_end);
+    // The event ending sooner shortens it too.
+    await inOrg(() => db.query('UPDATE ticket_types SET sales_end=NULL WHERE id=?', [type]));
+    await inOrg(() => db.query('UPDATE events SET end_datetime=DATE_ADD(NOW(),INTERVAL 2 HOUR) WHERE id=?', [event.id]));
+    const untilEvent = await inOrg(() => bookingPayments.retryPaymentLink(booking.orderId));
+    const [[eventEnd]] = await inOrg(() => db.query('SELECT end_datetime FROM events WHERE id=?', [event.id]));
+    assert.equal(untilEvent.expires_at, eventEnd.end_datetime);
+    await inOrg(() => db.query("UPDATE events SET end_datetime='2035-01-02 18:00:00' WHERE id=?", [event.id]));
+    // Past its deadline the link is dead and the sweep leaves the lapsed booking alone.
+    await db.platform.query('UPDATE booking_payments SET expires_at=DATE_SUB(NOW(),INTERVAL 1 SECOND) WHERE organization_id=? AND order_id=?', [org.id, booking.orderId]);
+    const late = await inOrg(() => bookingPayments.resume(untilEvent.token));
+    assert.equal(late.payment.can_pay, false);
+    assert.equal(late.payment.status, 'expired');
+    await bookingPayments.sweep();
+    assert.equal(await orderStatus(booking.orderId), 'cancelled');
+    assert.equal((await rows('SELECT id FROM tickets WHERE order_id=?', [booking.orderId])).length, 0);
+    // The organizer can issue a new link, which retires the previous one.
+    const again = await inOrg(() => bookingPayments.retryPaymentLink(booking.orderId));
+    assert.equal((await inOrg(() => bookingPayments.resume(again.token))).payment.can_pay, true);
+    await assert.rejects(inOrg(() => bookingPayments.resume(untilEvent.token)), error => error.statusCode === 404);
+    // Once sales have closed for the tickets, no link is issued at all.
+    await inOrg(() => db.query('UPDATE ticket_types SET sales_end=DATE_SUB(NOW(),INTERVAL 1 HOUR) WHERE id=?', [type]));
+    await assert.rejects(inOrg(() => bookingPayments.retryPaymentLink(booking.orderId)), error => error.statusCode === 409 && /no longer on sale/.test(error.message));
+  });
+
   console.log(`Late payment recovery integration passed: ${groups} groups.`);
 })().catch(error => { console.error(error); process.exitCode = 1; }).finally(async () => {
   global.fetch = nativeFetch;

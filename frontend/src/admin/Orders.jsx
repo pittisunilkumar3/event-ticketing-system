@@ -12,6 +12,17 @@ export default function Orders() {
   return <div><h1 className="text-2xl font-extrabold text-slate-900">Orders</h1><div className="orders-view-switch" role="group" aria-label="Booking view"><button type="button" aria-pressed={!tickets} onClick={()=>switchView('orders')}>By order</button><button type="button" aria-pressed={tickets} onClick={()=>switchView('tickets')}>Individual tickets</button></div>{tickets?<TicketBookings/>:<OrdersList/>}</div>;
 }
 
+
+// Compact page list: 1 … brackets … around the current page, so long runs stay on one line.
+function pageWindow(page, pages) {
+  if (pages <= 7) return Array.from({ length: pages }, (_, i) => i + 1);
+  const out = [1];
+  if (page > 3) out.push("…");
+  for (let p = Math.max(2, page - 1); p <= Math.min(pages - 1, page + 1); p += 1) out.push(p);
+  if (page < pages - 2) out.push("…");
+  out.push(pages);
+  return out;
+}
 function OrdersList() {
   const [params, setParams] = useSearchParams();
   const eventId = params.get('event_id') || '';
@@ -132,7 +143,8 @@ function OrdersList() {
           <table className="w-full text-sm">
             <thead className="bg-slate-50 text-left text-xs uppercase tracking-wide text-slate-500">
               <tr>
-                <th className="px-5 py-3">Reference</th>
+                <th className="px-3 py-3">S.No</th>
+                <th className="px-3 py-3">Reference</th>
                 <th className="px-3 py-3">Customer</th>
                 <th className="px-3 py-3">Event</th>
                 <th className="px-3 py-3">Tickets</th>
@@ -143,9 +155,10 @@ function OrdersList() {
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
-              {orders.map((o) => (
+              {orders.map((o, index) => (
                 <tr key={o.id} className="cursor-pointer hover:bg-slate-50">
-                  <td className="px-5 py-3">
+                  <td className="whitespace-nowrap px-3 py-3 text-xs font-semibold text-slate-400 tabular-nums">{(pagination.page - 1) * 20 + index + 1}</td>
+                  <td className="px-3 py-3">
                     <Link to={`/admin/orders/${o.id}`} className="font-mono text-xs font-bold text-orange-700 hover:underline">
                       {o.booking_ref}
                     </Link>
@@ -166,7 +179,7 @@ function OrdersList() {
                     <div className="flex flex-col items-start gap-1.5">
                       <button type="button" onClick={() => openFiles(o)} className="text-xs font-semibold text-slate-700 hover:underline">Files</button>
                       {o.status==='paid'&&<button type="button" disabled={rowBusy==='mail'+o.id} onClick={() => resendEmail(o)} className="text-xs font-semibold text-orange-700 hover:underline disabled:opacity-50">{rowBusy==='mail'+o.id?'Sending\u2026':'Resend email'}</button>}
-                      {o.status==='pending'&&/^razorpay/.test(o.payment_method||'')&&<button type="button" disabled={rowBusy==='pay'+o.id} onClick={() => sendPayLink(o)} className="text-xs font-semibold text-orange-700 hover:underline disabled:opacity-50">{rowBusy==='pay'+o.id?'Sending\u2026':'Resend payment link'}</button>}
+                      {((o.status==='pending'&&/^razorpay/.test(o.payment_method||''))||o.payment_retryable)&&<button type="button" disabled={rowBusy==='pay'+o.id} onClick={() => sendPayLink(o)} className="text-xs font-semibold text-orange-700 hover:underline disabled:opacity-50">{rowBusy==='pay'+o.id?'Sending\u2026':'Resend payment link'}</button>}
                       {rowMsg[o.id]&&<p className={"max-w-[220px] text-xs " + (rowMsg[o.id].startsWith('\u2713')?'text-emerald-700':'text-red-600')}>{rowMsg[o.id]}</p>}
                     </div>
                   </td>
@@ -243,18 +256,39 @@ function OrdersList() {
       )}
 
       {pagination.pages > 1 && (
-        <div className="flex justify-center gap-2">
-          {Array.from({ length: pagination.pages }, (_, i) => i + 1).map((p) => (
-            <button
-              key={p}
-              onClick={() => setPagination((prev) => ({ ...prev, page: p }))}
-              className={`h-9 w-9 rounded-lg text-sm font-semibold ${
-                p === pagination.page ? 'bg-orange-600 text-white' : 'bg-white text-slate-600 ring-1 ring-slate-300 hover:bg-slate-50'
-              }`}
-            >
-              {p}
-            </button>
-          ))}
+        <div className="flex flex-wrap items-center justify-center gap-2">
+          <button
+            type="button"
+            disabled={pagination.page <= 1}
+            onClick={() => setPagination((prev) => ({ ...prev, page: prev.page - 1 }))}
+            className="h-9 rounded-lg bg-white px-3 text-sm font-semibold text-slate-600 ring-1 ring-slate-300 hover:bg-slate-50 disabled:opacity-40"
+          >
+            Previous
+          </button>
+          {pageWindow(pagination.page, pagination.pages).map((p, i) =>
+            p === "…" ? (
+              <span key={"gap" + i} className="px-1 text-sm text-slate-400">…</span>
+            ) : (
+              <button
+                key={p}
+                onClick={() => setPagination((prev) => ({ ...prev, page: p }))}
+                className={`h-9 w-9 rounded-lg text-sm font-semibold ${
+                  p === pagination.page ? 'bg-orange-600 text-white' : 'bg-white text-slate-600 ring-1 ring-slate-300 hover:bg-slate-50'
+                }`}
+              >
+                {p}
+              </button>
+            )
+          )}
+          <button
+            type="button"
+            disabled={pagination.page >= pagination.pages}
+            onClick={() => setPagination((prev) => ({ ...prev, page: prev.page + 1 }))}
+            className="h-9 rounded-lg bg-white px-3 text-sm font-semibold text-slate-600 ring-1 ring-slate-300 hover:bg-slate-50 disabled:opacity-40"
+          >
+            Next
+          </button>
+          <span className="ml-2 text-sm text-slate-500">Page {pagination.page} of {pagination.pages}</span>
         </div>
       )}
     </div>

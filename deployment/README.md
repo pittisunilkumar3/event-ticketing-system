@@ -515,3 +515,22 @@ Use `ticketflow-backup restore BUNDLE --target-dir EMPTY_DIRECTORY --db-socket I
 These are local backups only: loss of the server/disk remains uncovered. Binary logging is not enabled, so recovery returns to the last dump snapshot, not an arbitrary point in time. Database and file snapshots are separate. Check the service journal for failures and repeat an isolated restore after deployment changes.
 
 API shutdown stops new requests, closes event streams and drains current worker passes before closing connections. Systemd allows up to five minutes for this drain.
+
+## Checkout blank screen — 7 December 2026
+
+From 6 December 10:57 UTC, the first **Pay securely** tap on `ticket.cinica.org` left an empty dark page. The retry loop added around `POST /orders` handed the API envelope to the payment step instead of the reservation inside it, so the checkout view read `order` from the wrong object. No error boundary existed, so React removed the whole page. The reservation itself was created, which is why a manual reload offered **Resume payment** and then worked. The same morning, deploys also deleted script files that tabs opened earlier still requested (`Checkout-*.js` and `Confirmation-*.js` returned 404, once directly after a paid order), which blanks the page in the same way.
+
+- `frontend/src/pages/checkoutSubmit.js` returns the reservation and keeps the resend of a request that died without a response. `node tests/checkout-payment.mjs` renders the pending checkout from the order response and fails if the envelope is passed again.
+- `frontend/src/components/AppBoundary.jsx` wraps the app and, again, the customer pages. A script that no longer exists (including Vite's `vite:preloadError`) reloads once per 15 seconds: checkout resumes from its session token and the confirmation page from its booking access. Any other render error shows a message with a reload button inside the site layout instead of removing the page. `node tests/app-boundary.mjs`.
+- `razorpayCheckout.js` rejects after 20 seconds or when `checkout.js` loads without defining `Razorpay`, so the button cannot stay on "Preparing payment…".
+- Builds no longer empty `dist`. `vite build` adds its new hashed files and leaves earlier ones, so a tab opened before a deploy keeps loading the files it was started with.
+
+Deploy by building in place with `vite build`; do not delete or replace `dist`. To reclaim space, remove files in `dist/assets` older than 60 days during a period without live sales. Rollback material for this release is in `/opt/ticketflow/releases/checkout-blank-screen-20261207/before/` (`dist-before.tgz` plus the previous source files).
+
+Verification was run in the live browser at the owner's request. It created pending reservations under the name **Payment Page Check** (`paymentpagecheck@example.com`); none was paid and each expires automatically.
+
+## Retry payment link for lapsed bookings — 7 December 2026
+
+**Resend payment link** now also appears on bookings cancelled because payment never arrived. Razorpay orders do not expire, so the customer pays the booking's original provider order. `retryPaymentLink` (`backend/services/bookingPayments.js`) reserves nothing: it rotates the checkout token, sets the link's deadline in `expires_at` (48 hours, or earlier at the ticket type's sales end or the event's end) and is refused unless the late-capture recovery could confirm the booking today (event published and not ended, every ticket type on sale, enough tickets, nothing already issued, no payment at the provider). When the customer pays, that recovery takes stock and claims back, issues the tickets and confirms the booking; if it can no longer do so, the payment is held for review like any late capture. The checkout page offers **Pay securely** for such a link; a lapsed booking without a link still offers only **Start a new booking**. Each link is recorded as `payment.retry_link` in the platform audit.
+
+`node tests/latePaymentRecovery.integration.js` against the isolated MariaDB listener on 127.0.0.1:13317 covers the link through to confirmation, its refusals and its deadline. `node tests/checkout-payment.mjs` covers the customer page. Rollback material is in `/opt/ticketflow/releases/retry-payment-link-20261207/before/`.

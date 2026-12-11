@@ -25,7 +25,8 @@ function renderEmail(config, brand, data = {}, publishedPages = [], socialLinks 
   // Sanitize both before and after substitution; values never become markup.
   const richBody = content => {
     let output=cleanHtml(replace(content,{...values,...markers})).replace(/src="(\/uploads\/[a-zA-Z0-9/._-]+)"/g, (_, path) => `src="${escape(absolute(path))}"`);
-    for(const [key,marker] of Object.entries(markers))output=output.replaceAll(marker,blocks[key]);
+    // Longest markers first: "ticket" is a prefix of "ticket_qr"/"ticket_pdf" markers.
+    for(const [key,marker] of Object.entries(markers).sort((a,b)=>b[1].length-a[1].length))output=output.replaceAll(marker,blocks[key]);
     return output;
   };
   const body = `<div style="color:#536173;font-size:15px;line-height:1.8">${richBody(c.body)}</div>`;

@@ -81,20 +81,25 @@ router.post('/:id/resend-confirmation', require('../middleware/errorHandler').as
   res.json({ success: true, message: `Confirmation email with the same ticket sent to ${order.email}.` });
 }));
 
-// POST /admin/orders/:id/resend-payment-link — email a fresh payment link for a pending booking
+// POST /admin/orders/:id/resend-payment-link — email a fresh payment link for a pending booking,
+// or a retry link for a booking that lapsed unpaid (same provider order, confirmed through late recovery)
 router.post('/:id/resend-payment-link', require('../middleware/errorHandler').asyncHandler(async (req, res) => {
   const db = require('../config/db');
   const Studio = require('../models/Studio');
   const mailer = require('../services/mailer');
-  // The service re-arms the hold and rotates both checkout hashes in one locked
+  const bookingPayments = require('../services/bookingPayments');
+  // The service re-arms or re-opens the hold and rotates both checkout hashes in one locked
   // transaction. Everything below runs after it commits, so no lock is held while
   // settings, the template and SMTP are consulted.
-  const { token, order, amount_minor, currency } = await require('../services/bookingPayments').refreshPaymentLink(req.params.id);
+  const [[payment]] = await db.platform.query('SELECT status,provider_payment_id FROM booking_payments WHERE organization_id=? AND order_id=?', [req.organization.id, req.params.id]);
+  const lapsed = payment?.status === 'expired' && !payment.provider_payment_id;
+  const { token, order, amount_minor, currency, expires_at } = lapsed ? await bookingPayments.retryPaymentLink(req.params.id) : await bookingPayments.refreshPaymentLink(req.params.id);
   const [items] = await db.query('SELECT ticket_type_id,qty FROM booking_reserved_items WHERE order_id=?', [order.id]);
   const cart = items.map(i => `${i.ticket_type_id}:${i.qty}`).join(',');
   const brand = await Studio.getSetting('brand');
   const link = brand.site_url.replace(/\/$/, '') + '/checkout/' + order.event_slug + '?cart=' + encodeURIComponent(cart) + '&resume=' + token;
   const amount = new Intl.NumberFormat('en-IN', { style: 'currency', currency }).format(amount_minor / 100);
+  const payBy = lapsed ? new Intl.DateTimeFormat('en-IN', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Asia/Kolkata' }).format(new Date(expires_at.replace(' ', 'T') + 'Z')) : '';
 
   const [tplRows] = await db.query("SELECT config_json FROM design_templates WHERE event_key='booking_confirmed' AND active=1 ORDER BY id LIMIT 1");
   const config = tplRows[0] ? JSON.parse(tplRows[0].config_json) : {};
@@ -102,8 +107,10 @@ router.post('/:id/resend-payment-link', require('../middleware/errorHandler').as
   const rendered = renderEmail({
     ...config,
     subject: `Complete your payment for ${order.booking_ref}`,
-    title: 'Complete your payment',
-    body: `<p>Hi {{customer_name}},</p><p>Your booking <strong>{{booking_ref}}</strong> for {{event_title}} is reserved and waiting for payment.</p><p><strong>Amount due:</strong> {{amount}}</p><p>Your seats are held for a limited time. Complete the payment and your tickets will be emailed to you instantly.</p>`,
+    title: 'Complete payment',
+    body: lapsed
+      ? `<p>Hi {{customer_name}},</p><p>Payment for your booking <strong>{{booking_ref}}</strong> for {{event_title}} was not completed, so the booking was cancelled. You can still have the same tickets.</p><p><strong>Amount due:</strong> {{amount}}</p><p>Pay by ${payBy} and your tickets will be emailed to you instantly.</p>`
+      : `<p>Hi {{customer_name}},</p><p>Your booking <strong>{{booking_ref}}</strong> for {{event_title}} is reserved and waiting for payment.</p><p><strong>Amount due:</strong> {{amount}}</p><p>Your seats are held for a limited time. Complete the payment and your tickets will be emailed to you instantly.</p>`,
     button_name: 'Complete payment',
     button_url: link,
   }, brand, { customer_name: order.customer_name, booking_ref: order.booking_ref, event_title: order.event_title, amount, event_date: order.event_start, venue: order.venue, city: order.city });
