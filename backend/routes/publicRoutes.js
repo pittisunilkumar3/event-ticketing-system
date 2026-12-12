@@ -96,7 +96,7 @@ router.get(
       }
       const checkout = organization.id !== req.organization.id
         ? {checkout_path:'/o/'+encodeURIComponent(organization.slug)+'/checkout/'+encodeURIComponent(event.slug)} : {};
-      res.json({ success: true, data: { event: publicData.event(event), ...checkout, udyamDiscount:await require('../services/udyam').publicConfig(event.id), ticketTypes: types.map(type=>({...type,registrationForm:ticketForms.get(type.id)})), payment:publicData.payment(require('../saas/paymentSettings').safe(await require('../saas/paymentSettings').get())), registrationForm:await forms.get(event.id), tax, couponsEnabled:await require('../services/coupons').enabled(event.id), bookingNoticeEnabled:await require('../services/siteSettings').bookingNoticeEnabled(event.id) } });
+      res.json({ success: true, data: { event: publicData.event(event), ...checkout, udyamDiscount:await require('../services/udyam').publicConfig(event.id), ticketTypes: types.map(type=>({...type,registrationForm:forms.publicForm(ticketForms.get(type.id),now)})), payment:publicData.payment(require('../saas/paymentSettings').safe(await require('../saas/paymentSettings').get())), registrationForm:forms.publicForm(await forms.get(event.id),now), tax, couponsEnabled:await require('../services/coupons').enabled(event.id), bookingNoticeEnabled:await require('../services/siteSettings').bookingNoticeEnabled(event.id) } });
     });
   })
 );

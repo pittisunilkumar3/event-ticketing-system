@@ -24,6 +24,21 @@ test('file fields validate actual content and reject forged or unexpected upload
  assert.throws(()=>forms.answersFor(c,{}));assert.throws(()=>forms.answersFor(c,{},[{...file,buffer:Buffer.from('<script>bad</script>')}]));assert.throws(()=>forms.answersFor(c,{},[{...file,fieldname:'registration_file_f_other'}]));
  assert.deepEqual(forms.answersFor({...c,enabled:false},{f_document:'anything'}),[]);
 });
+test('a choice that names its day closes once that day is over in India',()=>{
+ const c=config([field('day','select',{required:true,options:['Day 1 (12/12/2026)','Day 2 (13/12/2026)','Both days']})]);
+ const day1=new Date('2026-12-12T10:00:00Z'),night=new Date('2026-12-12T18:30:00Z'),day2=new Date('2026-12-13T02:00:00Z'),later=new Date('2026-12-14T00:00:00Z');
+ // India is 5h30 ahead of UTC, so 18:30 UTC on the 12th is already the 13th there.
+ const shown=now=>forms.publicForm({config:c,version:'ticket:11'},now).config.fields[0].options;
+ assert.deepEqual(shown(day1),['Day 1 (12/12/2026)','Day 2 (13/12/2026)','Both days']);
+ assert.deepEqual(shown(night),['Day 2 (13/12/2026)','Both days']);
+ assert.deepEqual(shown(later),['Both days']);
+ assert.equal(c.fields[0].options.length,3);
+ assert.equal(forms.publicForm({config:c,version:'ticket:11'},day1).version,'ticket:11');
+ assert.equal(forms.answersFor(c,{f_day:'Day 1 (12/12/2026)'},[],day1)[0].value,'Day 1 (12/12/2026)');
+ assert.throws(()=>forms.answersFor(c,{f_day:'Day 1 (12/12/2026)'},[],night),/closed/);
+ assert.equal(forms.answersFor(c,{f_day:'Day 2 (13/12/2026)'},[],day2)[0].value,'Day 2 (13/12/2026)');
+ assert.equal(forms.answersFor(c,{f_day:'Both days'},[],later)[0].value,'Both days');
+});
 test.after(()=>require('../config/db').end());
 const attendees=require('../services/attendees');
 const custom=fields=>({config:forms.validate({title:'Pass details',enabled:true,attendee_mode:'fields',fields})});

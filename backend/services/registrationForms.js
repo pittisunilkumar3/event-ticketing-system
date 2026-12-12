@@ -57,6 +57,21 @@ function checkVersions(items,ticketForms,eventForm,legacyRevision){
  }
 }
 function visible(field,answers,shown){if(!field.condition)return true;const {field_id,value}=field.condition;if(!shown.has(field_id))return false;const answer=answers[field_id];return Array.isArray(answer)?answer.includes(value):String(answer??'')===value;}
+// A choice that names its day, like "Day 1 (12/12/2026)", closes once that day is over in India.
+function closedChoices(options,now=new Date()){
+ const today=new Date(now.getTime()+330*60000).toISOString().slice(0,10);
+ return new Set((options||[]).filter(option=>{const m=/\((\d{1,2})\/(\d{1,2})\/(\d{4})\)\s*$/.exec(String(option));return m&&`${m[3]}-${m[2].padStart(2,'0')}-${m[1].padStart(2,'0')}`<today;}));
+}
+// The public form hides closed choices; validation still refuses them from a page opened earlier.
+function publicForm(form,now=new Date()){
+ if(!form)return form;
+ let config=form.config;
+ for(const field of config.fields){
+  const closed=choiceTypes.includes(field.type)?closedChoices(field.options,now):new Set();
+  if(closed.size)config={...config,fields:config.fields.map(f=>f===field?{...f,options:f.options.filter(o=>!closed.has(o))}:f)};
+ }
+ return config===form.config?form:{...form,config};
+}
 function validDate(s){if(!/^\d{4}-\d{2}-\d{2}$/.test(s))return false;const d=new Date(s+'T00:00:00Z');return !isNaN(d)&&d.toISOString().slice(0,10)===s;}
 function fileInfo(file){
  const b=file.buffer;let mime='';
@@ -68,7 +83,7 @@ function fileInfo(file){
  const name=String(file.originalname||'attachment').replace(/[\x00-\x1f\x7f/\\]/g,'_').slice(0,180);
  return {name,mime,size:b.length};
 }
-function answersFor(config,input={},files=[]){
+function answersFor(config,input={},files=[],now=new Date()){
  if(!input||typeof input!=='object'||Array.isArray(input))fail('Invalid registration answers.');
  if(!config.enabled){if(files.length)fail('This event is not accepting uploads.');return [];}
  const fields=new Map(config.fields.map(f=>[f.id,f])),uploads=new Map();
@@ -88,6 +103,8 @@ function answersFor(config,input={},files=[]){
   if(field.required&&empty)invalid(field.type==='consent'?'confirmation is required.':'this field is required.');
   if(!empty){
    if(choiceTypes.includes(field.type)&&field.type!=='checkboxes'&&!field.options.includes(value))invalid('choose a valid option.');
+   const closed=closedChoices(field.options,now);
+   if(choiceTypes.includes(field.type)&&[value].flat().some(v=>closed.has(v)))invalid('this option has closed. Reload and choose another.');
    if(field.type==='email'&&!/^[^@\s<>,;]+@[^@\s<>,;]+\.[^@\s<>,;]+$/.test(value))invalid('enter a valid email address.');
    if(field.type==='tel'&&(!/^\+?[0-9 ()\-.]{6,40}$/.test(value)||value.replace(/\D/g,'').length<6))invalid('enter a valid phone number.');
    if(field.type==='url'){try{const url=new URL(value);if(!['https:','http:'].includes(url.protocol)||url.username||url.password)throw Error();}catch{invalid('enter a complete HTTP or HTTPS URL.');}}
@@ -109,4 +126,4 @@ async function snapshot(conn,orderId,form,answers,files){
  for(const answer of answers.filter(a=>a.type==='file'&&a.value)){const file=files.find(f=>f.fieldname==='registration_file_'+answer.id);await conn.query('INSERT INTO registration_answer_files(order_id,field_id,file_name,mime_type,file_data) VALUES (?,?,?,?,?)',[orderId,answer.id,answer.value.name,answer.value.mime,file.buffer]);}
 }
 async function forOrder(id){const [[row]]=await db.query('SELECT form_json,answers_json FROM order_registration_answers WHERE order_id=?',[id]);return row?{form:JSON.parse(row.form_json),answers:JSON.parse(row.answers_json)}:null;}
-module.exports={types,blank,validate,get,forTickets,ticket,saveTicket,checkVersions,visible,answersFor,save,snapshot,forOrder};
+module.exports={types,blank,validate,get,forTickets,ticket,saveTicket,checkVersions,visible,answersFor,save,snapshot,forOrder,closedChoices,publicForm};

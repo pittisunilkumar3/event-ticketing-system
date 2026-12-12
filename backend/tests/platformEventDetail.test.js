@@ -31,8 +31,8 @@ test('platform event links resolve published organizers and preserve tenant-scop
       assert.equal(id,1);
       return [{id:1,name:db.current().slug+' pass',quantity:10,sold:2,is_active:1}, {id:2,name:'Disabled',quantity:10,sold:0,is_active:0}];
     };
-    forms.forTickets = async () => new Map([[1,{owner:db.current().slug,revision:3}]]);
-    forms.get = async () => ({owner:db.current().slug,revision:2});
+    forms.forTickets = async () => new Map([[1,{owner:db.current().slug,revision:3,config:{fields:[]}}]]);
+    forms.get = async () => ({owner:db.current().slug,revision:2,config:{fields:[]}});
     payments.get = async () => ({key_id:''});
     const app = express();
     const router = require('../routes/publicRoutes');
